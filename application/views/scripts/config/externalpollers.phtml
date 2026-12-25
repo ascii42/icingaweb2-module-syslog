@@ -1,0 +1,60 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<h2 style="margin-top:0"><?= $this->translate('External Log Source Pollers') ?></h2>
+<p class="description">
+  <?= $this->translate('Polled messages flow through the same filter rules, correlation engine, and notification pipeline as UDP/TCP syslog. Add an instance for each Elasticsearch index or Graylog server you want to ingest from.') ?>
+</p>
+
+<div style="margin-bottom:14px">
+  <a href="<?= $this->href('syslog/config/editpoller') ?>" class="btn-primary">
+    + <?= $this->translate('Add Poller') ?>
+  </a>
+</div>
+
+<?php if (empty($this->pollers)): ?>
+<p class="description"><?= $this->translate('No external pollers configured yet.') ?></p>
+<?php else: ?>
+<table class="common-table">
+  <thead>
+    <tr>
+      <th><?= $this->translate('Name') ?></th>
+      <th><?= $this->translate('Type') ?></th>
+      <th><?= $this->translate('Host') ?></th>
+      <th><?= $this->translate('Status') ?></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+  <?php foreach ($this->pollers as $p): ?>
+  <tr>
+    <td><strong><?= $this->escape($p['name']) ?></strong></td>
+    <td><?= $this->escape($p['type']) ?></td>
+    <td><code><?= $this->escape($p['host']) ?>:<?= (int)$p['port'] ?></code></td>
+    <td>
+      <?php if ($p['enabled']): ?>
+        <span class="badge state-ok">ENABLED</span>
+      <?php else: ?>
+        <span class="badge state-critical">DISABLED</span>
+      <?php endif ?>
+    </td>
+    <td style="text-align:right;white-space:nowrap">
+      <a href="<?= $this->href('syslog/config/editpoller', ['section' => $p['section']]) ?>">
+        <?= $this->translate('Edit') ?>
+      </a>
+      &nbsp;
+      <form method="post"
+            action="<?= $this->href('syslog/config/deletepoller', ['section' => $p['section']]) ?>"
+            style="display:inline"
+            onsubmit="return confirm('<?= $this->translate('Delete poller') ?> \"<?= $this->escape($p['name']) ?>\"?')">
+        <button type="submit" class="link-button" style="color:#f05050">
+          <?= $this->translate('Delete') ?>
+        </button>
+      </form>
+    </td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>

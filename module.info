@@ -1,0 +1,7 @@
+Module: syslog
+Version: 0.0.1
+Description: Syslog Receiver
+ Captures, filters, and displays syslog messages (RFC 3164 / RFC 5424) with
+ built-in daemon, filter engine, ACL, and severity management.
+Author: Felix Longardt
+License: MIT

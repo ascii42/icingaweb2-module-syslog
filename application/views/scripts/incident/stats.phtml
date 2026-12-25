@@ -1,0 +1,160 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<?php
+function statsRelTime(string $ts): string {
+    $diff = time() - strtotime($ts);
+    if ($diff < 60)   return $diff . 's ago';
+    if ($diff < 3600) return floor($diff / 60) . 'm ago';
+    if ($diff < 86400) return floor($diff / 3600) . 'h ago';
+    return floor($diff / 86400) . 'd ago';
+}
+
+$summary = $this->summary ?? ['total'=>0,'unacked'=>0,'critical'=>0,'last_24h'=>0];
+?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+
+<!-- Summary bar -->
+<div class="incident-summary-bar">
+  <div class="incident-stat">
+    <span class="incident-stat-value"><?= (int)$summary['total'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Total') ?></span>
+  </div>
+  <div class="incident-stat incident-stat-warn">
+    <span class="incident-stat-value"><?= (int)$summary['unacked'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Unacknowledged') ?></span>
+  </div>
+  <div class="incident-stat incident-stat-crit">
+    <span class="incident-stat-value"><?= (int)$summary['critical'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Critical / unacked') ?></span>
+  </div>
+  <div class="incident-stat">
+    <span class="incident-stat-value"><?= (int)$summary['last_24h'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Last 24 h') ?></span>
+  </div>
+</div>
+
+<h2 style="margin-top:16px"><?= $this->translate('Incidents per Day') ?> <span class="description">(<?= $this->translate('last 14 days') ?>)</span></h2>
+<?php if (empty($this->perDay)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No incident data available.') ?></p>
+<?php else: ?>
+<div style="max-width:720px;margin-bottom:16px">
+  <canvas id="inc-perday-chart" style="width:100%;height:160px;display:block"></canvas>
+</div>
+<script>
+(function(){
+  var raw = <?= json_encode(array_values($this->perDay)) ?>;
+  var labels  = raw.map(function(r){ return String(r.day).substr(0,10); });
+  var totals  = raw.map(function(r){ return parseInt(r.total,10)||0; });
+  var unacked = raw.map(function(r){ return parseInt(r.unacked,10)||0; });
+  var crits   = raw.map(function(r){ return parseInt(r.critical,10)||0; });
+  function renderIncChart(){
+    new Chart(document.getElementById('inc-perday-chart'),{
+      type:'bar',
+      data:{
+        labels:labels,
+        datasets:[
+          {label:'Total',     data:totals,  backgroundColor:'rgba(68,170,255,0.4)', borderRadius:2, borderSkipped:false},
+          {label:'Unacked',   data:unacked, backgroundColor:'rgba(230,168,23,0.7)', borderRadius:2, borderSkipped:false},
+          {label:'Critical',  data:crits,   backgroundColor:'rgba(240,80,80,0.7)',  borderRadius:2, borderSkipped:false}
+        ]
+      },
+      options:{
+        responsive:true, maintainAspectRatio:false,
+        plugins:{legend:{position:'right',labels:{color:'#bbb',boxWidth:12,padding:8,font:{size:11}}}},
+        scales:{
+          x:{ticks:{color:'#777',maxRotation:45,font:{size:10}},grid:{color:'rgba(255,255,255,0.05)'}},
+          y:{beginAtZero:true,ticks:{color:'#777',precision:0},grid:{color:'rgba(255,255,255,0.05)'}}
+        }
+      }
+    });
+  }
+  if(typeof Chart!=='undefined'){renderIncChart();}
+  else{var s=document.createElement('script');s.src=<?= json_encode((string)$this->href('syslog/event/chartjs')) ?>;s.onload=renderIncChart;document.head.appendChild(s);}
+}());
+</script>
+<?php endif ?>
+
+<div style="display:flex;gap:32px;flex-wrap:wrap;margin-top:20px">
+
+<div style="flex:1;min-width:280px">
+<h2><?= $this->translate('Top Rules') ?> <span class="description">(<?= $this->translate('last 30 days') ?>)</span></h2>
+<?php if (empty($this->topRules)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No data.') ?></p>
+<?php else: ?>
+<table class="common-table">
+  <thead>
+    <tr>
+      <th><?= $this->translate('Rule') ?></th>
+      <th><?= $this->translate('Total') ?></th>
+      <th><?= $this->translate('Unacked') ?></th>
+      <th><?= $this->translate('Last fired') ?></th>
+    </tr>
+  </thead>
+  <tbody>
+  <?php foreach ($this->topRules as $row): ?>
+    <tr>
+      <td>
+        <a href="<?= $this->href('syslog/incident', ['rule_name' => $row['rule_name']]) ?>">
+          <?= $this->escape($row['rule_name']) ?>
+        </a>
+      </td>
+      <td><strong><?= (int)$row['total'] ?></strong></td>
+      <td>
+        <?php if ((int)$row['unacked'] > 0): ?>
+          <span style="color:#e6a817"><?= (int)$row['unacked'] ?></span>
+        <?php else: ?>0<?php endif ?>
+      </td>
+      <td class="nowrap">
+        <span class="description" title="<?= $this->escape($row['last_fired']) ?>">
+          <?= statsRelTime($row['last_fired']) ?>
+        </span>
+      </td>
+    </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>
+
+<div style="flex:1;min-width:280px">
+<h2><?= $this->translate('Top Source Hosts') ?> <span class="description">(<?= $this->translate('last 30 days') ?>)</span></h2>
+<?php if (empty($this->topHosts)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No data.') ?></p>
+<?php else: ?>
+<table class="common-table">
+  <thead>
+    <tr>
+      <th><?= $this->translate('Host') ?></th>
+      <th><?= $this->translate('Total') ?></th>
+      <th><?= $this->translate('Unacked') ?></th>
+      <th><?= $this->translate('Last fired') ?></th>
+    </tr>
+  </thead>
+  <tbody>
+  <?php foreach ($this->topHosts as $row): ?>
+    <tr>
+      <td>
+        <a href="<?= $this->href('syslog/incident', ['source_host' => $row['source_host']]) ?>">
+          <code><?= $this->escape($row['source_host']) ?></code>
+        </a>
+      </td>
+      <td><strong><?= (int)$row['total'] ?></strong></td>
+      <td>
+        <?php if ((int)$row['unacked'] > 0): ?>
+          <span style="color:#e6a817"><?= (int)$row['unacked'] ?></span>
+        <?php else: ?>0<?php endif ?>
+      </td>
+      <td class="nowrap">
+        <span class="description" title="<?= $this->escape($row['last_fired']) ?>">
+          <?= statsRelTime($row['last_fired']) ?>
+        </span>
+      </td>
+    </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>
+
+</div><!-- flex row -->
+</div>

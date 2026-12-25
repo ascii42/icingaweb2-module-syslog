@@ -1,0 +1,265 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls">
+  <?= $this->tabs ?>
+</div>
+<div class="content">
+
+<?php
+$WARN_SECS = 600;
+$CRIT_SECS = 3600;
+
+function sat_age(string $ts, int $now): ?int {
+    if ($ts === '' || $ts === null) return null;
+    $t = strtotime(substr($ts, 0, 19) . ' UTC');
+    return $t !== false ? max(0, $now - $t) : null;
+}
+
+function sat_ago(string $ts, int $now): string {
+    $age = sat_age($ts, $now);
+    if ($age === null) return '—';
+    if ($age < 60)    return $age . 's ago';
+    if ($age < 3600)  return floor($age / 60) . 'min ago';
+    if ($age < 86400) return floor($age / 3600) . 'h ago';
+    return floor($age / 86400) . 'd ago';
+}
+?>
+
+<h3 style="margin-top:0"><?= $this->translate('Satellite Forwarders') ?></h3>
+<p class="description">
+  <?= $this->translate('Satellites use the HTTP ingest API to forward syslog messages to this central server. Status is derived from the heartbeat beacon — configure') ?>
+  <code>syslog-beacon.timer</code>
+  <?= $this->translate('on each satellite.') ?>
+</p>
+
+<?php if (!empty($this->dbError)): ?>
+<p class="error"><?= $this->escape($this->dbError) ?></p>
+<?php elseif (empty($this->satellites)): ?>
+<p class="nothing-to-display">
+  <?= $this->translate('No satellites registered yet. Use the automated setup below or install syslog-receiver.py and syslog-beacon.py manually.') ?>
+</p>
+<?php else: ?>
+
+<table class="common-table" style="width:100%">
+  <thead>
+    <tr>
+      <th style="width:1%"><?= $this->translate('Status') ?></th>
+      <th><?= $this->translate('Satellite ID') ?></th>
+      <th><?= $this->translate('Last Beacon') ?></th>
+      <th><?= $this->translate('Last Message') ?></th>
+      <th><?= $this->translate('Source IP') ?></th>
+      <th><?= $this->translate('Version') ?></th>
+      <th style="text-align:right"><?= $this->translate('Messages') ?></th>
+      <th><?= $this->translate('Registered') ?></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+  <?php foreach ($this->satellites as $sat): ?>
+  <?php
+    $beaconAge = sat_age($sat['last_beacon_at'] ?? '', $this->now);
+    if ($beaconAge === null) {
+        $statusClass = 'satellite-unknown';
+        $statusTitle = $this->translate('No beacon received yet');
+        $statusLabel = '?';
+    } elseif ($beaconAge <= $WARN_SECS) {
+        $statusClass = 'satellite-ok';
+        $statusTitle = $this->translate('OK — beacon received recently');
+        $statusLabel = 'OK';
+    } elseif ($beaconAge <= $CRIT_SECS) {
+        $statusClass = 'satellite-warning';
+        $statusTitle = sprintf($this->translate('Warning — no beacon for %s'), sat_ago($sat['last_beacon_at'], $this->now));
+        $statusLabel = 'WARN';
+    } else {
+        $statusClass = 'satellite-critical';
+        $statusTitle = sprintf($this->translate('Critical — no beacon for %s'), sat_ago($sat['last_beacon_at'], $this->now));
+        $statusLabel = 'CRIT';
+    }
+  ?>
+    <tr>
+      <td>
+        <span class="badge <?= $statusClass ?>" title="<?= $this->escape($statusTitle) ?>"
+              style="font-size:.75em;min-width:3.5em;display:inline-block;text-align:center">
+          <?= $statusLabel ?>
+        </span>
+      </td>
+      <td>
+        <strong><?= $this->escape($sat['satellite_id']) ?></strong>
+        <?php if (!empty($sat['display_name'])): ?>
+        <br><small class="description"><?= $this->escape($sat['display_name']) ?></small>
+        <?php endif ?>
+      </td>
+      <td title="<?= $this->escape($sat['last_beacon_at'] ?? '') ?>">
+        <?= $this->escape(sat_ago($sat['last_beacon_at'] ?? '', $this->now)) ?>
+      </td>
+      <td title="<?= $this->escape($sat['last_seen_at'] ?? '') ?>">
+        <?= $this->escape(sat_ago($sat['last_seen_at'] ?? '', $this->now)) ?>
+      </td>
+      <td><code><?= $this->escape($sat['last_ip'] ?? '—') ?></code></td>
+      <td><?= $this->escape($sat['version'] ?? '—') ?></td>
+      <td style="text-align:right"><?= number_format((int)($sat['message_count'] ?? 0)) ?></td>
+      <td><small class="description"><?= $this->escape(substr($sat['created_at'] ?? '', 0, 10)) ?></small></td>
+      <td style="white-space:nowrap">
+        <a href="<?= $this->href('syslog/config/satellite-features', ['satellite' => $sat['satellite_id']]) ?>"
+           class="link-button"><?= $this->translate('Features') ?><?= !empty($sat['features_json']) ? ' <span title="' . $this->translate('Per-satellite config active') . '" style="color:#4a90d9">●</span>' : '' ?></a>
+        &nbsp;
+        <form method="post"
+              action="<?= $this->href('syslog/config/deletesatellite', ['id' => $sat['satellite_id']]) ?>"
+              style="display:inline"
+              onsubmit="return confirm('<?= sprintf(
+                  $this->translate('Remove satellite "%s" from the list? The satellite itself is not affected.'),
+                  addslashes($this->escape($sat['satellite_id']))
+              ) ?>')">
+          <button type="submit" class="link-button"><?= $this->translate('Remove') ?></button>
+        </form>
+      </td>
+    </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+
+<?php endif ?>
+
+<style>
+.satellite-ok       { background: #2e7d32; color: #fff; }
+.satellite-warning  { background: #f57c00; color: #fff; }
+.satellite-critical { background: #c62828; color: #fff; }
+.satellite-unknown  { background: #546e7a; color: #fff; }
+</style>
+
+<hr>
+<h3><?= $this->translate('Setup Guide') ?></h3>
+
+<div style="background:var(--low-sat-blue,#2a3450);border-radius:6px;padding:1rem 1.25rem;margin-bottom:1.25rem;border-left:4px solid #4a90d9">
+  <strong style="color:#4a90d9"><?= $this->translate('Automated setup (recommended)') ?></strong>
+  <p class="description" style="margin:.5rem 0 .75rem">
+    <?= $this->translate('Download and run the interactive setup script on the satellite as root. It downloads the Python scripts, configures them, and installs the systemd units automatically.') ?>
+  </p>
+  <pre style="background:#1a2535;padding:.75rem 1rem;border-radius:4px;overflow-x:auto;font-size:.85em;margin:0"># On the satellite (run as root):
+curl -fsSL -u YOUR_USER:YOUR_PASS -H "Accept: application/json" \
+  "https://CENTRAL<?= $this->escape((string)$this->href('syslog/download/daemon-file', ['file' => 'syslog-satellite-setup.sh'])) ?>" \
+  -o syslog-satellite-setup.sh
+bash syslog-satellite-setup.sh</pre>
+  <p class="description" style="margin:.5rem 0 0;font-size:.8em">
+    <?= $this->translate('Replace YOUR_USER / YOUR_PASS and CENTRAL with an IcingaWeb2 account that has the') ?>
+    <code>syslog/download</code> <?= $this->translate('permission. The') ?> <code>Accept: application/json</code>
+    <?= $this->translate('header is required for IcingaWeb2 HTTP Basic auth to work.') ?>
+  </p>
+</div>
+
+<h4 style="margin-top:1rem"><?= $this->translate('Manual setup') ?></h4>
+<pre style="background:var(--low-sat-blue,#2a3450);padding:.75rem 1rem;border-radius:4px;overflow-x:auto;font-size:.85em"># 1. Create machine user in IcingaWeb2 (central server)
+#    Role requires: syslog/ingest permission
+
+# 2. Install receiver and beacon on satellite
+mkdir -p /usr/local/lib/syslog-daemon /var/lib/syslog-daemon
+cp syslog-receiver.py syslog-beacon.py /usr/local/lib/syslog-daemon/
+chmod +x /usr/local/lib/syslog-daemon/*.py
+
+# 3. Edit both scripts: set INGEST_URL/BEACON_URL, ICINGA_USER, ICINGA_PASS, SATELLITE_ID
+
+# 4. Route syslog to this satellite (rsyslog example):
+#    *.* @127.0.0.1:514
+#    Or direct network devices to the satellite IP on port 514
+
+# 5. Install systemd units
+cp syslog-receiver.service syslog-beacon.service syslog-beacon.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now syslog-receiver syslog-beacon.timer</pre>
+
+<h4 style="margin-top:1.25rem"><?= $this->translate('Monitoring the satellite from Icinga') ?></h4>
+<pre style="background:var(--low-sat-blue,#2a3450);padding:.75rem 1rem;border-radius:4px;overflow-x:auto;font-size:.85em"># Check satellite heartbeat status (add to Icinga service definition):
+icingacli syslog check satellite --satellite sat-01
+icingacli syslog check satellite --satellite sat-01 --warn-minutes 10 --crit-minutes 60</pre>
+
+<hr>
+<h3><?= $this->translate('Satellite Features') ?></h3>
+<p class="description">
+  <?= $this->translate('These settings are pushed to all satellites via the beacon response. Satellites apply them on the next beacon cycle (default: every 5 minutes). Changes here take effect without restarting the central daemon.') ?>
+</p>
+
+<?php $feat = $this->featCfg; ?>
+<form method="post" action="<?= $this->href('syslog/config/satellite') ?>" class="icinga-form icinga-controls">
+
+  <h4 style="margin-top:.5rem"><?= $this->translate('HTTP Input') ?></h4>
+  <p class="description"><?= $this->translate('Allows satellites to receive syslog from Fluent/FluentBit, Beats/Filebeat, Splunk HEC, GELF, NXLog JSON, and generic JSON POST endpoints.') ?></p>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-http-enabled"><?= $this->translate('Enable HTTP Input') ?></label></div>
+    <input type="checkbox" id="cb-http-enabled" name="http_input_enabled" value="1" class="sr-only"
+           <?= ($feat->get('http_input_enabled','0') === '1') ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-http-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-http-enabled"><?= $this->translate('Start HTTP input server on satellites') ?></label>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('HTTP Input Port') ?></label></div>
+    <input type="number" name="http_input_port" min="1024" max="65535" style="width:100px"
+           value="<?= (int)$feat->get('http_input_port', 8514) ?>">
+    <p class="description"><?= $this->translate('Port the satellite HTTP input server listens on (default: 8514).') ?></p>
+  </div>
+
+  <h4><?= $this->translate('TLS TCP Syslog') ?></h4>
+  <p class="description"><?= $this->translate('Wraps the TCP syslog listener in TLS. Certificate and key files must exist on the satellite.') ?></p>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-tls-enabled"><?= $this->translate('Enable TLS TCP') ?></label></div>
+    <input type="checkbox" id="cb-tls-enabled" name="tls_tcp_enabled" value="1" class="sr-only"
+           <?= ($feat->get('tls_tcp_enabled','0') === '1') ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-tls-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-tls-enabled"><?= $this->translate('Wrap TCP syslog listener in TLS on satellites') ?></label>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('TLS Certificate File') ?></label></div>
+    <input type="text" name="tls_cert_file" style="width:400px"
+           value="<?= $this->escape($feat->get('tls_cert_file','')) ?>"
+           placeholder="/etc/ssl/certs/syslog-satellite.pem">
+    <p class="description"><?= $this->translate('Absolute path to the TLS certificate on the satellite host.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('TLS Key File') ?></label></div>
+    <input type="text" name="tls_key_file" style="width:400px"
+           value="<?= $this->escape($feat->get('tls_key_file','')) ?>"
+           placeholder="/etc/ssl/private/syslog-satellite.key">
+    <p class="description"><?= $this->translate('Absolute path to the TLS private key on the satellite host.') ?></p>
+  </div>
+
+  <h4><?= $this->translate('Proxy Targets') ?></h4>
+  <p class="description">
+    <?= $this->translate('Satellites forward a copy of each received message to these endpoints. Supported formats: json, raw_syslog (RFC 5424), cef, leef, splunk_hec.') ?>
+  </p>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Proxy Targets (JSON)') ?></label></div>
+    <div>
+      <?php
+      $ptRaw = $feat->get('proxy_targets', '[]');
+      $ptDecoded = @json_decode((string)$ptRaw, true);
+      $ptPretty  = is_array($ptDecoded) ? json_encode($ptDecoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) : '[]';
+      ?>
+      <textarea name="proxy_targets" rows="8" style="width:560px;font-family:monospace;font-size:.85em"><?= $this->escape($ptPretty) ?></textarea>
+      <p class="description">
+        <?= $this->translate('JSON array of proxy target objects. Example:') ?>
+      </p>
+      <pre style="background:var(--low-sat-blue,#2a3450);padding:.6rem .9rem;border-radius:4px;font-size:.8em;margin-top:.25rem">[
+  {
+    "url":    "https://siem.example.com:8514/ingest",
+    "format": "json",
+    "auth":   "bearer",
+    "token":  "YOUR_TOKEN"
+  },
+  {
+    "url":    "syslog://10.0.0.5:514",
+    "format": "raw_syslog"
+  }
+]</pre>
+      <p class="description" style="font-size:.8em">
+        <?= $this->translate('auth: none | basic (user/pass) | bearer (token) | apikey (token sent as X-API-Key). format: json | raw_syslog | cef | leef | splunk_hec.') ?>
+      </p>
+    </div>
+  </div>
+
+  <div class="control-group form-controls">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save Satellite Features') ?></button>
+  </div>
+</form>
+
+</div>

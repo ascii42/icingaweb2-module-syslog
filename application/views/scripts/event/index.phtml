@@ -1,0 +1,351 @@
+<?php
+/** @var \Icinga\Web\View $this */
+$sevNames = [0=>'emergency',1=>'alert',2=>'critical',3=>'error',4=>'warning',5=>'notice',6=>'info',7=>'debug'];
+$facNames = [0=>'kern',1=>'user',2=>'mail',3=>'daemon',4=>'auth',5=>'syslog',6=>'lpr',7=>'news',
+             8=>'uucp',9=>'cron',10=>'authpriv',11=>'ftp',16=>'local0',17=>'local1',18=>'local2',
+             19=>'local3',20=>'local4',21=>'local5',22=>'local6',23=>'local7'];
+
+$tagClass = function(string $tag): string {
+    if (strpos($tag, 'vendor:')       === 0) return 'tag-vendor';
+    if (strpos($tag, 'device-type:')  === 0) return 'tag-device';
+    if (strpos($tag, 'cisco:')        === 0) return 'tag-cisco';
+    if (strpos($tag, 'if:')           === 0) return 'tag-cisco';
+    if (strpos($tag, 'bgp-peer:')     === 0) return 'tag-cisco';
+    if (strpos($tag, 'vlan:')         === 0) return 'tag-cisco';
+    if (strpos($tag, 'firewall-')     === 0) return 'tag-network';
+    if (strpos($tag, 'fw-')           === 0) return 'tag-network';
+    if (strpos($tag, 'kernel-')       === 0) return 'tag-kernel';
+    if (strpos($tag, 'tls-')          === 0) return 'tag-tls';
+    if (strpos($tag, 'service-')      === 0) return 'tag-system';
+    if ($tag === 'sudo')                     return 'tag-system';
+    if ($tag === 'message-flood')            return 'tag-flood';
+    static $secTags = ['ssh-auth-failure','ssh-brute-force','auth-storm',
+                        'widespread-ssh-scan','fw-drop-storm','fw-config-change'];
+    if (in_array($tag, $secTags, true))      return 'tag-security';
+    return 'tag-default';
+};
+?>
+<?php if ($this->inSearch): ?>
+<div class="controls"></div>
+<div class="content" data-base-target="_main">
+<?php $_searchFullUrl = $this->href('syslog/event', array_filter(['q' => $this->search])); ?>
+<a href="<?= $_searchFullUrl ?>" style="display:block;margin-bottom:.5rem;font-weight:bold"
+   data-base-target="_main"><?= $this->translate('View all in Syslog') ?> (<?= $this->total ?><?= $this->totalCapped ? '+' : '' ?>)</a>
+<?php else: ?>
+<div class="controls">
+<?= $this->tabs ?>
+<form method="get" action="<?= $this->href('syslog/event') ?>" class="trap-filter-bar icinga-controls">
+  <input type="search" name="q" value="<?= $this->escape($this->search) ?>"
+         placeholder="<?= $this->translate('Search host, program, message… or srcip:1.2.3.4') ?>">
+  <select name="severity">
+    <option value=""><?= $this->translate('All severities') ?></option>
+    <?php foreach ($sevNames as $n => $name): ?>
+    <option value="<?= $n ?>" <?= (($this->filters['severity'] ?? '') == $n) ? 'selected' : '' ?>>
+      <?= ucfirst($name) ?>
+    </option>
+    <?php endforeach ?>
+  </select>
+  <select name="facility">
+    <option value=""><?= $this->translate('All facilities') ?></option>
+    <?php foreach ($facNames as $fn => $fname): ?>
+    <option value="<?= $fn ?>" <?= (($this->filters['facility'] ?? '') == $fn) ? 'selected' : '' ?>>
+      <?= $fname ?>
+    </option>
+    <?php endforeach ?>
+  </select>
+  <select name="acknowledged">
+    <option value=""><?= $this->translate('All states') ?></option>
+    <option value="0" <?= (isset($this->filters['acknowledged']) && $this->filters['acknowledged'] === '0') ? 'selected' : '' ?>>
+      <?= $this->translate('Unacknowledged') ?>
+    </option>
+    <option value="1" <?= (($this->filters['acknowledged'] ?? '') === '1') ? 'selected' : '' ?>>
+      <?= $this->translate('Acknowledged') ?>
+    </option>
+  </select>
+  <input type="text" name="host_address" value="<?= $this->escape($this->filters['host_address'] ?? '') ?>"
+         placeholder="<?= $this->translate('Host IP') ?>">
+  <input type="text" name="program" value="<?= $this->escape($this->filters['program'] ?? '') ?>"
+         placeholder="<?= $this->translate('Program') ?>">
+  <?php if (!empty($this->availableSources)): ?>
+  <select name="source">
+    <option value=""><?= $this->translate('All sources') ?></option>
+    <option value="native" <?= ($this->activeSource === 'native') ? 'selected' : '' ?>>
+      <?= $this->translate('Native syslog') ?>
+    </option>
+    <?php foreach ($this->availableSources as $_src): ?>
+    <option value="<?= $this->escape($_src['value']) ?>"
+            <?= ($this->activeSource === $_src['value']) ? 'selected' : '' ?>>
+      <?= $this->escape($_src['label']) ?>
+    </option>
+    <?php endforeach ?>
+  </select>
+  <?php endif ?>
+  <button type="submit" class="btn-primary"><?= $this->translate('Filter') ?></button>
+  <a href="<?= $this->href('syslog/event') ?>" class="link-button"><?= $this->translate('Reset') ?></a>
+</form>
+</div>
+<div class="content">
+<?php endif ?>
+<?php
+$_limFilterQ = array_merge($this->filters, ['q' => $this->search]);
+?>
+<?php if (!$this->inSearch): ?>
+<div style="display:flex;justify-content:space-between;align-items:center;margin:.4rem 0">
+  <span><?= $this->totalCapped
+    ? sprintf($this->translate('%d+ message(s) found'), $this->total)
+    : sprintf($this->translate('%d message(s) found'), $this->total) ?></span>
+  <div style="display:flex;align-items:center;gap:1rem">
+    <span style="display:flex;align-items:center;gap:.3rem;font-size:.9em">
+      #
+      <select onchange="window.location.href=this.value"
+              style="background:var(--default-input-bg,var(--low-sat-blue,#404d72));color:var(--default-text-color,var(--text-color,#fff));border:1px solid var(--gray-lighter,#4b4b4b);padding:1px 4px;border-radius:3px">
+        <?php foreach ([25, 50, 100, 250, 500] as $_lim): ?>
+        <?php $_lq = array_merge($_limFilterQ, ['limit' => $_lim, 'page' => 1]); ?>
+        <option value="<?= $this->href('syslog/event', $_lq) ?>"
+                <?= ($this->perPage === $_lim) ? 'selected' : '' ?>><?= $_lim ?></option>
+        <?php endforeach ?>
+      </select>
+    </span>
+    <?php if ($this->totalPages > 1): ?>
+    <div style="display:flex;gap:.25rem;align-items:center;font-size:.9em">
+      <?php if ($this->page > 1): ?>
+      <a href="<?= $this->href('syslog/event', array_merge($_limFilterQ, ['page' => $this->page - 1])) ?>">&laquo;</a>
+      <?php endif ?>
+      <?php $__s = max(1, $this->page - 3); $__e = min($this->totalPages, $this->page + 3); ?>
+      <?php if ($__s > 1): ?><a href="<?= $this->href('syslog/event', array_merge($_limFilterQ, ['page' => 1])) ?>">1</a><?php if ($__s > 2): ?><span style="color:#666">…</span><?php endif ?><?php endif ?>
+      <?php for ($p = $__s; $p <= $__e; $p++): ?>
+        <?php if ($p === $this->page): ?><span style="font-weight:bold;color:#fff;padding:0 4px"><?= $p ?></span>
+        <?php else: ?><a href="<?= $this->href('syslog/event', array_merge($_limFilterQ, ['page' => $p])) ?>" style="padding:0 4px"><?= $p ?></a><?php endif ?>
+      <?php endfor ?>
+      <?php if ($__e < $this->totalPages): ?><?php if ($__e < $this->totalPages - 1): ?><span style="color:#666">…</span><?php endif ?><a href="<?= $this->href('syslog/event', array_merge($_limFilterQ, ['page' => $this->totalPages])) ?>"><?= $this->totalPages ?></a><?php endif ?>
+      <?php if ($this->page < $this->totalPages): ?>
+      <a href="<?= $this->href('syslog/event', array_merge($_limFilterQ, ['page' => $this->page + 1])) ?>">&raquo;</a>
+      <?php endif ?>
+    </div>
+    <?php endif ?>
+  </div>
+</div>
+<?php endif ?>
+
+<?php if (!$this->inSearch && !empty($this->chartData)): ?>
+<div style="width:100%;margin:.5rem 0 1rem">
+  <canvas id="syslog-chart" style="width:100%;height:160px;display:block"></canvas>
+</div>
+<script>
+(function() {
+  var raw = <?= json_encode($this->chartData) ?>;
+  if (!raw || !raw.length) return;
+  var sevOrder  = [0,1,2,3,4,5,6,7];
+  var sevLabels = {0:'Emergency',1:'Alert',2:'Critical',3:'Error',4:'Warning',5:'Notice',6:'Info',7:'Debug'};
+  var sevColors = {0:'#B71C1C',1:'#E53935',2:'#FF5722',3:'#FF9800',4:'#FFC107',5:'#D4E157',6:'#43A047',7:'#78909C'};
+  var buckets = [...new Set(raw.map(function(r){return r.bucket;}))].sort();
+  var lookup = {};
+  raw.forEach(function(r){if(!lookup[r.bucket])lookup[r.bucket]={};lookup[r.bucket][r.severity]=parseInt(r.cnt,10);});
+  var active = sevOrder.filter(function(s){return raw.some(function(r){return parseInt(r.severity,10)===s;});});
+  function renderChart(){
+    new Chart(document.getElementById('syslog-chart'),{type:'bar',data:{labels:buckets,datasets:active.map(function(s){return{label:sevLabels[s],data:buckets.map(function(b){return(lookup[b]&&lookup[b][s])||0;}),backgroundColor:sevColors[s],borderRadius:2,borderSkipped:false};})},options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'right',labels:{color:'#bbb',boxWidth:12,padding:8,font:{size:11}}}},scales:{x:{stacked:true,ticks:{color:'#777',maxRotation:45,font:{size:10}},grid:{color:'#1e2a35'}},y:{stacked:true,beginAtZero:true,ticks:{color:'#777',precision:0},grid:{color:'#1e2a35'}}}}});
+  }
+  if(typeof Chart!=='undefined'){renderChart();}else{var s=document.createElement('script');s.src=<?= json_encode((string)$this->href('syslog/event/chartjs')) ?>;s.onload=renderChart;document.head.appendChild(s);}
+})();
+</script>
+<?php endif ?>
+
+<?php if (empty($this->messages)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No messages match the current filter.') ?></p>
+<?php else: ?>
+
+<form method="post" action="<?= $this->href('syslog/event/bulkdelete') ?>" id="syslog-list-form">
+  <table class="common-table table-row-selectable snmptrap-list trap-list">
+    <thead>
+      <tr>
+        <?php if (!$this->inSearch && $this->canDelete): ?><th style="width:1%"><input type="checkbox" id="select-all"></th><?php endif ?>
+        <th><?= $this->translate('ID') ?></th>
+        <th><?= $this->translate('Received') ?></th>
+        <th><?= $this->translate('Host') ?></th>
+        <th><?= $this->translate('Facility') ?></th>
+        <th><?= $this->translate('Severity') ?></th>
+        <th><?= $this->translate('Program') ?></th>
+        <th><?= $this->translate('Message') ?></th>
+        <th><?= $this->translate('Tags') ?></th>
+        <th><?= $this->translate('Ack') ?></th>
+        <?php if (!$this->inSearch): ?><th></th><?php endif ?>
+      </tr>
+    </thead>
+    <tbody>
+    <?php foreach ($this->messages as $msg): ?>
+    <?php $sevName = $sevNames[(int)$msg['severity']] ?? 'unknown'; ?>
+    <?php $facName = $facNames[(int)$msg['facility']] ?? 'fac'.(int)$msg['facility']; ?>
+    <tr class="snmptrap severity-<?= $sevName ?><?= $msg['acknowledged'] ? ' trap-ack' : '' ?>">
+      <?php if (!$this->inSearch && $this->canDelete): ?>
+      <td><input type="checkbox" name="ids[]" value="<?= (int)$msg['id'] ?>"></td>
+      <?php endif ?>
+      <td><?= (int)$msg['id'] ?></td>
+      <td class="trap-time">
+        <?php $isDedup = !empty($msg['event_count']) && (int)$msg['event_count'] > 1 && !empty($msg['last_seen_at']); ?>
+        <?= $this->escape($this->formatTs($isDedup ? $msg['last_seen_at'] : $msg['received_at'])) ?>
+        <?php if ($isDedup): ?>
+        <br><small style="color:#888;font-size:.82em"><?= $this->translate('first') ?>: <?= $this->escape($this->formatTs($msg['received_at'], 'Y-m-d H:i')) ?></small>
+        <?php endif ?>
+      </td>
+      <td class="trap-host">
+        <?= $this->escape($msg['host_name'] ?: $msg['host_address']) ?>
+        <?php if (!empty($msg['satellite'])): ?>
+        <br><span class="badge" style="background:#0070c0;font-size:.7em;font-weight:normal"
+              title="<?= $this->translate('via satellite') ?>">&#x25B6; <?= $this->escape($msg['satellite']) ?></span>
+        <?php elseif (!empty($msg['poller'])): ?>
+        <br><span class="badge" style="background:#5a3e8b;font-size:.7em;font-weight:normal"
+              title="<?= $this->translate('via poller') ?>">&#x25B6; <?= $this->escape($msg['poller']) ?></span>
+        <?php endif ?>
+      </td>
+      <td><span class="badge" style="background:#2a4a7f;font-size:.75em"><?= $this->escape($facName) ?></span></td>
+      <td>
+        <span class="badge severity-<?= $sevName ?>">
+          <?= strtoupper($sevName) ?>
+        </span>
+        <?php if ($isDedup): ?>
+        <span class="badge" style="background:#0070c0;font-size:.75em;vertical-align:middle;margin-left:2px"
+              title="<?= sprintf($this->translate('Received %d times'), (int)$msg['event_count']) ?>">
+          &times;<?= (int)$msg['event_count'] ?>
+        </span>
+        <?php endif ?>
+      </td>
+      <td>
+        <a href="<?= $this->href('syslog/event/show', ['id' => $msg['id']]) ?>">
+          <?= $this->escape($msg['program'] ?: '—') ?>
+          <?php if (!empty($msg['pid'])): ?>
+          <span class="trap-time">[<?= (int)$msg['pid'] ?>]</span>
+          <?php endif ?>
+        </a>
+      </td>
+      <td class="trap-msg"><?= $this->escape(mb_strimwidth($msg['message'] ?? '', 0, 100, '…')) ?></td>
+      <td class="trap-tags">
+        <?php if (!empty($msg['tags'])): ?>
+        <?php foreach (array_filter(explode(',', $msg['tags'])) as $_tag): ?>
+        <?php $_tagUrl = $this->href('syslog/event', array_merge($this->filters, ['q' => $_tag])) ?>
+        <a href="<?= $_tagUrl ?>" title="<?= $this->translate('Filter by tag') ?>">
+          <span class="badge <?= $tagClass($_tag) ?>" style="font-size:.72em;vertical-align:middle;margin:1px 2px 1px 0"><?= $this->escape($_tag) ?></span>
+        </a>
+        <?php endforeach ?>
+        <?php endif ?>
+        <?php
+          $_pf = !empty($msg['parsed_fields']) ? json_decode($msg['parsed_fields'], true) : [];
+          if (!empty($_pf) && is_array($_pf)):
+        ?>
+        <?php foreach ($_pf as $_pfKey => $_pfVal): ?>
+        <?php $_pfUrl = $this->href('syslog/event', array_merge($this->filters, ['q' => "{$_pfKey}:{$_pfVal}"])) ?>
+        <a href="<?= $_pfUrl ?>" title="<?= $this->escape("{$_pfKey}:{$_pfVal}") ?>">
+          <span class="badge tag-field"><em><?= $this->escape($_pfKey) ?></em>=<?= $this->escape(mb_strimwidth((string)$_pfVal, 0, 30, '…')) ?></span>
+        </a>
+        <?php endforeach ?>
+        <?php endif ?>
+      </td>
+      <td>
+        <?php if ($msg['acknowledged']): ?>
+        <span title="<?= $this->escape($msg['acknowledged_by'] . ' @ ' . $msg['acknowledged_at']) ?>">&#10003;</span>
+        <?php endif ?>
+      </td>
+      <?php if (!$this->inSearch): ?>
+      <td>
+        <?php if ($this->canAck): ?>
+        <?php $ackVal = $msg['acknowledged'] ? '0' : '1'; ?>
+        <form method="post"
+              action="<?= $this->href('syslog/event/acknowledge', ['id' => $msg['id'], 'ack' => $ackVal]) ?>"
+              style="display:inline">
+          <button type="submit" class="link-button"
+                  title="<?= $msg['acknowledged'] ? $this->translate('Unacknowledge') : $this->translate('Acknowledge') ?>">
+            <?= $msg['acknowledged'] ? '&#8617;' : '&#10003;' ?>
+          </button>
+        </form>
+        <?php endif ?>
+      </td>
+      <?php endif ?>
+    </tr>
+    <?php endforeach ?>
+    </tbody>
+  </table>
+</form>
+
+<?php
+$filterFields = [];
+foreach (['host_address', 'host_name', 'facility', 'severity', 'program', 'acknowledged'] as $_fc) {
+    if (isset($this->filters[$_fc]) && $this->filters[$_fc] !== '') {
+        $filterFields[$_fc] = $this->filters[$_fc];
+    }
+}
+if (!empty($this->search)) {
+    $filterFields['q'] = $this->search;
+}
+?>
+
+<?php if (!$this->inSearch && ($this->canDelete || $this->canAck)): ?>
+<div class="bulk-actions icinga-controls" style="display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;margin-top:.5rem">
+  <?php if ($this->canAck): ?>
+  <button type="submit" form="syslog-list-form" class="btn-primary"
+          formaction="<?= $this->href('syslog/event/bulkacknowledge') ?>"
+          onclick="return confirm('<?= $this->translate('Acknowledge selected messages?') ?>')">
+    <?= $this->translate('Ack selected') ?>
+  </button>
+  <?php endif ?>
+  <?php if ($this->canAck): ?>
+  <form method="post" action="<?= $this->href('syslog/event/acknowledgeall') ?>" style="display:contents">
+    <?php foreach ($filterFields as $_fn => $_fv): ?><input type="hidden" name="<?= $this->escape($_fn) ?>" value="<?= $this->escape($_fv) ?>"><?php endforeach ?>
+    <button type="submit" class="btn-primary"
+            onclick="return confirm('<?= $this->translate('Acknowledge all matching messages?') ?>')">
+      <?= $this->translate('Ack all') ?>
+    </button>
+  </form>
+  <?php endif ?>
+  <?php if ($this->canDelete): ?>
+  <button type="submit" form="syslog-list-form"
+          formaction="<?= $this->href('syslog/event/merge') ?>"
+          onclick="return confirm('<?= $this->translate('Merge selected messages into the oldest one?') ?>')">
+    <?= $this->translate('Merge selected') ?>
+  </button>
+  <?php endif ?>
+  <?php if ($this->canManageFilters): ?>
+  <button type="submit" form="syslog-list-form"
+          formaction="<?= $this->href('syslog/filter/createfromselected') ?>">
+    <?= $this->translate('Create Filter from selected') ?>
+  </button>
+  <?php endif ?>
+  <?php if ($this->canDelete): ?>
+  <button type="submit" form="syslog-list-form" class="btn-remove"
+          style="color:#e74c3c;border-color:#e74c3c"
+          formaction="<?= $this->href('syslog/event/bulkdelete') ?>"
+          onclick="return confirm('<?= $this->translate('Delete selected messages?') ?>')">
+    <?= $this->translate('Delete selected') ?>
+  </button>
+  <?php endif ?>
+  <?php if ($this->canDelete): ?>
+  <form method="post" action="<?= $this->href('syslog/event/deleteall') ?>" style="display:contents">
+    <?php foreach ($filterFields as $_fn => $_fv): ?><input type="hidden" name="<?= $this->escape($_fn) ?>" value="<?= $this->escape($_fv) ?>"><?php endforeach ?>
+    <button type="submit" class="btn-remove"
+            style="color:#e74c3c;border-color:#e74c3c"
+            onclick="return confirm('<?= $this->translate('Delete ALL matching messages? This cannot be undone.') ?>')">
+      <?= $this->translate('Delete all') ?>
+    </button>
+  </form>
+  <?php endif ?>
+  <span class="bulk-count" id="bulk-count" style="margin-left:.5rem;color:#aaa;font-size:.9em"></span>
+</div>
+<?php endif ?>
+
+<?php if (!$this->inSearch): ?>
+<script>
+document.getElementById('select-all')?.addEventListener('change', function() {
+  document.querySelectorAll('input[name="ids[]"]').forEach(cb => cb.checked = this.checked);
+  updateBulkCount();
+});
+document.querySelectorAll('input[name="ids[]"]').forEach(cb =>
+  cb.addEventListener('change', updateBulkCount)
+);
+function updateBulkCount() {
+  const n = document.querySelectorAll('input[name="ids[]"]:checked').length;
+  const el = document.getElementById('bulk-count');
+  if (el) el.textContent = n > 0 ? n + ' selected' : '';
+}
+</script>
+<?php endif ?>
+
+<?php endif ?>
+</div>

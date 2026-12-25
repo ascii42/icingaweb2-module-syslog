@@ -1,0 +1,12 @@
+[Unit]
+Description=Run syslog satellite heartbeat every 5 minutes
+Documentation=https://github.com/ascii42/icingaweb2-module-syslog
+
+[Timer]
+OnBootSec=30
+OnUnitActiveSec=5min
+RandomizedDelaySec=10
+Unit=syslog-beacon.service
+
+[Install]
+WantedBy=timers.target

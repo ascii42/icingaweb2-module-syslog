@@ -1,0 +1,528 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<?php
+$isNew = $this->isNew;
+$type  = $this->type;
+$name  = $this->name;
+$e     = $this->existing;
+$customFields = $this->customFields ?? [];
+
+$v = function(string $key, $default = '') use ($e) {
+    return $e !== null ? $e->get($key, $default) : $default;
+};
+
+$defaultPorts = [
+    'elasticsearch' => 9200, 'graylog' => 9000, 'splunk' => 8089,
+    'qradar' => 443, 'logrhythm' => 443, 'sentinel' => 443,
+    'trellix' => 443, 'opsanio' => 443, 'generic' => 443,
+];
+$defaultSchemes = [
+    'elasticsearch' => 'http', 'graylog' => 'http', 'splunk' => 'https',
+    'qradar' => 'https', 'logrhythm' => 'https', 'sentinel' => 'https',
+    'trellix' => 'https', 'opsanio' => 'https', 'generic' => 'https',
+];
+?>
+<h2 style="margin-top:0">
+  <?= $isNew ? $this->translate('Add External Poller') : $this->translate('Edit External Poller') ?>
+</h2>
+
+<form method="post"
+      action="<?= $this->href('syslog/config/editpoller', $isNew ? [] : ['section' => $this->section]) ?>"
+      class="icinga-form icinga-controls">
+
+  <!-- ======================================================= -->
+  <!-- Common: type + name -->
+  <!-- ======================================================= -->
+  <div class="control-group">
+    <div class="control-label-group"><label for="f-type"><?= $this->translate('Type') ?></label></div>
+    <?php if ($isNew): ?>
+    <select name="type" id="f-type">
+      <option value="elasticsearch" <?= $type==='elasticsearch'?'selected':'' ?>>Elasticsearch / OpenSearch</option>
+      <option value="graylog"       <?= $type==='graylog'      ?'selected':'' ?>>Graylog</option>
+      <option value="splunk"        <?= $type==='splunk'       ?'selected':'' ?>>Splunk</option>
+      <option value="qradar"        <?= $type==='qradar'       ?'selected':'' ?>>IBM QRadar</option>
+      <option value="logrhythm"     <?= $type==='logrhythm'    ?'selected':'' ?>>LogRhythm</option>
+      <option value="sentinel"      <?= $type==='sentinel'     ?'selected':'' ?>>Microsoft Sentinel</option>
+      <option value="trellix"       <?= $type==='trellix'      ?'selected':'' ?>>Trellix / FireEye</option>
+      <option value="opsanio"       <?= $type==='opsanio'      ?'selected':'' ?>>Opsanio</option>
+      <option value="generic"       <?= $type==='generic'      ?'selected':'' ?>>Generic HTTP</option>
+    </select>
+    <?php else: ?>
+    <input type="hidden" name="type" value="<?= $this->escape($type) ?>">
+    <span><?= $this->escape($type) ?></span>
+    <?php endif ?>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="f-name"><?= $this->translate('Instance Name') ?></label></div>
+    <?php if ($isNew): ?>
+    <input type="text" id="f-name" name="name" value="" placeholder="prod" pattern="[a-zA-Z0-9_-]+" required>
+    <p class="description"><?= $this->translate('Unique identifier. Alphanumeric, hyphens and underscores only.') ?></p>
+    <?php else: ?>
+    <input type="hidden" name="name" value="<?= $this->escape($name) ?>">
+    <span><?= $this->escape($name) ?></span>
+    <?php endif ?>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-enabled"><?= $this->translate('Enabled') ?></label></div>
+    <input type="checkbox" id="cb-enabled" name="enabled" value="1" class="sr-only"
+           <?= $v('enabled','1')==='1'?'checked':'' ?>>
+    <label class="toggle-switch" for="cb-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-enabled"><?= $this->translate('Actively poll this instance') ?></label>
+  </div>
+
+  <!-- ======================================================= -->
+  <!-- Scheme / Host / Port (all types except sentinel/generic) -->
+  <!-- ======================================================= -->
+  <div id="fields-host-port">
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Scheme') ?></label></div>
+      <select name="scheme" id="f-scheme">
+        <option value="http"  <?= $v('scheme',$defaultSchemes[$type]??'https')==='http'  ?'selected':'' ?>>http</option>
+        <option value="https" <?= $v('scheme',$defaultSchemes[$type]??'https')==='https' ?'selected':'' ?>>https</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Host') ?></label></div>
+      <input type="text" name="host" value="<?= $this->escape($v('host','localhost')) ?>" placeholder="hostname">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Port') ?></label></div>
+      <input type="number" name="port" min="1" max="65535" style="width:100px"
+             value="<?= (int)$v('port',$defaultPorts[$type]??443) ?>">
+    </div>
+  </div>
+
+  <!-- ======================================================= -->
+  <!-- Elasticsearch fields -->
+  <!-- ======================================================= -->
+  <div id="fields-elasticsearch">
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Index Pattern') ?></label></div>
+      <input type="text" name="index" value="<?= $this->escape($v('index','logs-*')) ?>" placeholder="logs-*">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Query Filter') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','*')) ?>" placeholder="*">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Username') ?></label></div>
+      <input type="text" name="username" value="<?= $this->escape($v('username','')) ?>"
+             placeholder="<?= $this->translate('(leave empty for no auth)') ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Password') ?></label></div>
+      <input type="password" name="password" autocomplete="new-password" value="<?= $this->escape($v('password','')) ?>">
+    </div>
+    <h3><?= $this->translate('Field Mappings') ?></h3>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Timestamp') ?></label></div>
+      <input type="text" name="field_time"     value="<?= $this->escape($v('field_time','@timestamp')) ?>" placeholder="@timestamp">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Host') ?></label></div>
+      <input type="text" name="field_host"     value="<?= $this->escape($v('field_host','host.name')) ?>" placeholder="host.name">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Message') ?></label></div>
+      <input type="text" name="field_message"  value="<?= $this->escape($v('field_message','message')) ?>" placeholder="message">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Severity') ?></label></div>
+      <input type="text" name="field_severity" value="<?= $this->escape($v('field_severity','log.level')) ?>" placeholder="log.level">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Program') ?></label></div>
+      <input type="text" name="field_program"  value="<?= $this->escape($v('field_program','process.name')) ?>" placeholder="process.name">
+    </div>
+  </div><!-- #fields-elasticsearch -->
+
+  <!-- ======================================================= -->
+  <!-- Graylog fields -->
+  <!-- ======================================================= -->
+  <div id="fields-graylog">
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('API Token') ?></label></div>
+      <input type="password" name="token" autocomplete="new-password" value="<?= $this->escape($v('token','')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Stream ID') ?></label></div>
+      <input type="text" name="stream_id" value="<?= $this->escape($v('stream_id','')) ?>"
+             placeholder="<?= $this->translate('(leave empty for all streams)') ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Query') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','*')) ?>" placeholder="*">
+    </div>
+  </div><!-- #fields-graylog -->
+
+  <!-- ======================================================= -->
+  <!-- Splunk fields -->
+  <!-- ======================================================= -->
+  <div id="fields-splunk">
+    <p class="description"><?= $this->translate('Uses Splunk REST Management API (port 8089). Bearer token recommended; or use username + password.') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Index') ?></label></div>
+      <input type="text" name="index" value="<?= $this->escape($v('index','main')) ?>" placeholder="main">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('SPL Filter') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','*')) ?>" placeholder="*">
+      <p class="description"><?= $this->translate('Appended to the base search. e.g.') ?> <code>sourcetype=syslog</code></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Bearer Token') ?></label></div>
+      <input type="password" name="token" autocomplete="new-password" value="<?= $this->escape($v('token','')) ?>">
+      <p class="description"><?= $this->translate('Takes precedence over username/password if set.') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Username') ?></label></div>
+      <input type="text" name="username" value="<?= $this->escape($v('username','')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Password') ?></label></div>
+      <input type="password" name="password" autocomplete="new-password" value="<?= $this->escape($v('password','')) ?>">
+    </div>
+  </div><!-- #fields-splunk -->
+
+  <!-- ======================================================= -->
+  <!-- QRadar fields -->
+  <!-- ======================================================= -->
+  <div id="fields-qradar">
+    <p class="description"><?= $this->translate('Uses IBM QRadar Ariel REST API. Searches are asynchronous — results arrive on the next poll cycle.') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('SEC Token') ?></label></div>
+      <input type="password" name="token" autocomplete="new-password" value="<?= $this->escape($v('token','')) ?>">
+      <p class="description"><?= $this->translate('QRadar API token (SEC header).') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Table') ?></label></div>
+      <select name="table">
+        <option value="events" <?= $v('table','events')==='events'?'selected':'' ?>>events</option>
+        <option value="flows"  <?= $v('table','events')==='flows' ?'selected':'' ?>>flows</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('AQL WHERE filter') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','')) ?>"
+             placeholder="<?= $this->translate('e.g. sourceip = \'10.0.0.0/8\'') ?>">
+      <p class="description"><?= $this->translate('Appended to the generated AQL with AND. Leave empty for all events.') ?></p>
+    </div>
+  </div><!-- #fields-qradar -->
+
+  <!-- ======================================================= -->
+  <!-- LogRhythm fields -->
+  <!-- ======================================================= -->
+  <div id="fields-logrhythm">
+    <p class="description"><?= $this->translate('Uses LogRhythm SIEM Web Console REST API (alarms endpoint).') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Bearer Token') ?></label></div>
+      <input type="password" name="token" autocomplete="new-password" value="<?= $this->escape($v('token','')) ?>">
+      <p class="description"><?= $this->translate('LogRhythm API key / bearer token.') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Additional filter') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','')) ?>"
+             placeholder="<?= $this->translate('(optional)') ?>">
+    </div>
+  </div><!-- #fields-logrhythm -->
+
+  <!-- ======================================================= -->
+  <!-- Microsoft Sentinel fields -->
+  <!-- ======================================================= -->
+  <div id="fields-sentinel">
+    <p class="description"><?= $this->translate('Uses Azure Monitor Logs REST API with OAuth2 client credentials.') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Tenant ID') ?></label></div>
+      <input type="text" name="tenant_id" value="<?= $this->escape($v('tenant_id','')) ?>"
+             placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Client ID') ?></label></div>
+      <input type="text" name="client_id" value="<?= $this->escape($v('client_id','')) ?>"
+             placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Client Secret') ?></label></div>
+      <input type="password" name="client_secret" autocomplete="new-password"
+             value="<?= $this->escape($v('client_secret','')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Workspace ID') ?></label></div>
+      <input type="text" name="workspace_id" value="<?= $this->escape($v('workspace_id','')) ?>"
+             placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('KQL Query') ?></label></div>
+      <input type="text" name="kql_query" value="<?= $this->escape($v('kql_query','Syslog')) ?>"
+             placeholder="Syslog">
+      <p class="description"><?= $this->translate('Base KQL table / query. Time filter and limit are appended automatically.') ?></p>
+    </div>
+  </div><!-- #fields-sentinel -->
+
+  <!-- ======================================================= -->
+  <!-- Trellix / FireEye fields -->
+  <!-- ======================================================= -->
+  <div id="fields-trellix">
+    <p class="description"><?= $this->translate('Uses Trellix / FireEye Central Management REST API v2.') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('API Key') ?></label></div>
+      <input type="password" name="api_key" autocomplete="new-password"
+             value="<?= $this->escape($v('api_key','')) ?>">
+      <p class="description"><?= $this->translate('Takes precedence over username/password if set.') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Username') ?></label></div>
+      <input type="text" name="username" value="<?= $this->escape($v('username','')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Password') ?></label></div>
+      <input type="password" name="password" autocomplete="new-password"
+             value="<?= $this->escape($v('password','')) ?>">
+    </div>
+  </div><!-- #fields-trellix -->
+
+  <!-- ======================================================= -->
+  <!-- Opsanio fields -->
+  <!-- ======================================================= -->
+  <div id="fields-opsanio">
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('API Key') ?></label></div>
+      <input type="password" name="api_key" autocomplete="new-password"
+             value="<?= $this->escape($v('api_key','')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Query Filter') ?></label></div>
+      <input type="text" name="query" value="<?= $this->escape($v('query','')) ?>"
+             placeholder="<?= $this->translate('(optional)') ?>">
+    </div>
+  </div><!-- #fields-opsanio -->
+
+  <!-- ======================================================= -->
+  <!-- Generic HTTP fields -->
+  <!-- ======================================================= -->
+  <div id="fields-generic">
+    <p class="description"><?= $this->translate('Fully configurable HTTP poller. Use {since} and {limit} as placeholders in URL and body.') ?></p>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('URL') ?></label></div>
+      <input type="text" name="url" value="<?= $this->escape($v('url','')) ?>"
+             placeholder="https://api.example.com/v1/events?from={since}&limit={limit}">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Method') ?></label></div>
+      <select name="method">
+        <option value="GET"  <?= $v('method','GET')==='GET' ?'selected':'' ?>>GET</option>
+        <option value="POST" <?= $v('method','GET')==='POST'?'selected':'' ?>>POST</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Request Body') ?></label></div>
+      <input type="text" name="body_template" value="<?= $this->escape($v('body_template','')) ?>"
+             placeholder='{"from":"{since}","size":{limit}}'>
+      <p class="description"><?= $this->translate('JSON body template for POST requests. Leave empty for GET.') ?></p>
+    </div>
+    <h3><?= $this->translate('Authentication') ?></h3>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Auth Type') ?></label></div>
+      <select name="auth_type" id="f-auth-type">
+        <?php foreach (['none','basic','bearer','token','apikey_header','apikey_query'] as $at): ?>
+        <option value="<?= $at ?>" <?= $v('auth_type','none')===$at?'selected':'' ?>><?= $at ?></option>
+        <?php endforeach ?>
+      </select>
+    </div>
+    <div class="control-group" id="generic-auth-value-row">
+      <div class="control-label-group"><label><?= $this->translate('Credential') ?></label></div>
+      <input type="password" name="auth_value" autocomplete="new-password"
+             value="<?= $this->escape($v('auth_value','')) ?>"
+             placeholder="<?= $this->translate('token / user:pass for basic / key') ?>">
+    </div>
+    <div class="control-group" id="generic-auth-header-row">
+      <div class="control-label-group"><label><?= $this->translate('Header Name') ?></label></div>
+      <input type="text" name="auth_header" value="<?= $this->escape($v('auth_header','X-API-Key')) ?>">
+      <p class="description"><?= $this->translate('Header name for apikey_header auth type.') ?></p>
+    </div>
+    <div class="control-group" id="generic-auth-param-row">
+      <div class="control-label-group"><label><?= $this->translate('Query Param') ?></label></div>
+      <input type="text" name="auth_param" value="<?= $this->escape($v('auth_param','api_key')) ?>">
+      <p class="description"><?= $this->translate('Query parameter name for apikey_query auth type.') ?></p>
+    </div>
+    <h3><?= $this->translate('Response Parsing') ?></h3>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Records Path') ?></label></div>
+      <input type="text" name="records_path" value="<?= $this->escape($v('records_path','')) ?>"
+             placeholder="data.events">
+      <p class="description"><?= $this->translate('Dot-notation path to the records array in the response (e.g. data.events). Leave empty if the root is the array.') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Cursor Field') ?></label></div>
+      <input type="text" name="cursor_field" value="<?= $this->escape($v('cursor_field','timestamp')) ?>"
+             placeholder="timestamp">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Cursor Format') ?></label></div>
+      <select name="cursor_format">
+        <option value="iso"      <?= $v('cursor_format','iso')==='iso'      ?'selected':'' ?>>ISO 8601</option>
+        <option value="unix_s"   <?= $v('cursor_format','iso')==='unix_s'   ?'selected':'' ?>>Unix seconds</option>
+        <option value="unix_ms"  <?= $v('cursor_format','iso')==='unix_ms'  ?'selected':'' ?>>Unix milliseconds</option>
+      </select>
+    </div>
+    <h3><?= $this->translate('Field Mappings') ?></h3>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Timestamp') ?></label></div>
+      <input type="text" name="field_time"     value="<?= $this->escape($v('field_time','')) ?>"
+             placeholder="<?= $this->translate('(uses cursor_field if empty)') ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Host') ?></label></div>
+      <input type="text" name="field_host"     value="<?= $this->escape($v('field_host','host')) ?>" placeholder="host">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Message') ?></label></div>
+      <input type="text" name="field_message"  value="<?= $this->escape($v('field_message','message')) ?>" placeholder="message">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Severity') ?></label></div>
+      <input type="text" name="field_severity" value="<?= $this->escape($v('field_severity','severity')) ?>" placeholder="severity">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Program') ?></label></div>
+      <input type="text" name="field_program"  value="<?= $this->escape($v('field_program','program')) ?>" placeholder="program">
+    </div>
+  </div><!-- #fields-generic -->
+
+  <!-- ======================================================= -->
+  <!-- Common: SSL + poll settings -->
+  <!-- ======================================================= -->
+  <div id="fields-common-bottom">
+    <div class="control-group">
+      <div class="control-label-group"><label for="cb-ssl"><?= $this->translate('Verify SSL') ?></label></div>
+      <input type="checkbox" id="cb-ssl" name="verify_ssl" value="1" class="sr-only"
+             <?= $v('verify_ssl','0')==='1'?'checked':'' ?>>
+      <label class="toggle-switch" for="cb-ssl" aria-hidden="true"><span class="toggle-slider"></span></label>
+      <label for="cb-ssl"><?= $this->translate('Verify TLS certificate') ?></label>
+    </div>
+
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Poll Interval') ?></label></div>
+      <input type="number" name="poll_interval" min="5" max="3600" style="width:100px"
+             value="<?= (int)$v('poll_interval',30) ?>">
+      <span><?= $this->translate('seconds') ?></span>
+    </div>
+
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Fetch Size') ?></label></div>
+      <input type="number" name="fetch_size" min="1" max="10000" style="width:100px"
+             value="<?= (int)$v('fetch_size',500) ?>">
+      <span><?= $this->translate('records per poll') ?></span>
+    </div>
+
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Initial Lookback') ?></label></div>
+      <input type="number" name="initial_lookback" min="0" style="width:100px"
+             value="<?= (int)$v('initial_lookback',300) ?>">
+      <span><?= $this->translate('seconds') ?></span>
+    </div>
+  </div>
+
+  <!-- ======================================================= -->
+  <!-- Custom field mappings (all types) -->
+  <!-- ======================================================= -->
+  <h3><?= $this->translate('Custom Field Mappings') ?></h3>
+  <p class="description">
+    <?= $this->translate('Map source fields to syslog fields. Destination can be a standard field (host_address, host_name, program, severity, message, facility) or') ?>
+    <code>tag:<em>name</em></code> <?= $this->translate('to store as a tag. Dotted paths like') ?> <code>host.ip</code> <?= $this->translate('are supported.') ?>
+  </p>
+  <table id="custom-fields-table" class="common-table" style="max-width:700px">
+    <thead>
+      <tr>
+        <th><?= $this->translate('Source Field') ?></th>
+        <th><?= $this->translate('Destination Field') ?></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+    <?php foreach ($customFields as $cf): ?>
+      <tr>
+        <td><input type="text" name="custom_field_src[]" value="<?= $this->escape($cf['src'] ?? '') ?>" placeholder="source.field.path" style="width:220px"></td>
+        <td><input type="text" name="custom_field_dst[]" value="<?= $this->escape($cf['dst'] ?? '') ?>" placeholder="host_address or tag:name" style="width:220px"></td>
+        <td><button type="button" class="cf-remove link-button" style="color:#f05050">×</button></td>
+      </tr>
+    <?php endforeach ?>
+    </tbody>
+  </table>
+  <button type="button" id="cf-add" class="btn-link" style="margin-top:4px">
+    + <?= $this->translate('Add Mapping') ?>
+  </button>
+
+  <!-- ======================================================= -->
+  <!-- Submit -->
+  <!-- ======================================================= -->
+  <div class="control-group form-controls" style="margin-top:16px">
+    <div class="control-label-group"></div>
+    <button type="submit" name="save" value="1" class="btn-primary">
+      <?= $isNew ? $this->translate('Add Poller') : $this->translate('Save') ?>
+    </button>
+    <a href="<?= $this->href('syslog/config/externalpollers') ?>" class="link-button">
+      <?= $this->translate('Cancel') ?>
+    </a>
+  </div>
+
+</form>
+
+<script>
+(function () {
+  var typeSelect    = document.getElementById('f-type');
+  var authTypeSelect = document.getElementById('f-auth-type');
+  var allTypes = ['elasticsearch','graylog','splunk','qradar','logrhythm','sentinel','trellix','opsanio','generic'];
+  var noHostPort = ['sentinel','generic'];
+
+  function update(t) {
+    document.getElementById('fields-host-port').style.display = noHostPort.indexOf(t) >= 0 ? 'none' : '';
+    allTypes.forEach(function(x) {
+      var el = document.getElementById('fields-' + x);
+      if (el) el.style.display = (x === t) ? '' : 'none';
+    });
+  }
+
+  function updateGenericAuth(at) {
+    var showHeader = (at === 'apikey_header');
+    var showParam  = (at === 'apikey_query');
+    var showValue  = (at !== 'none');
+    var vr = document.getElementById('generic-auth-value-row');
+    var hr = document.getElementById('generic-auth-header-row');
+    var pr = document.getElementById('generic-auth-param-row');
+    if (vr) vr.style.display = showValue  ? '' : 'none';
+    if (hr) hr.style.display = showHeader ? '' : 'none';
+    if (pr) pr.style.display = showParam  ? '' : 'none';
+  }
+
+  update('<?= $this->escape($type) ?>');
+  if (authTypeSelect) updateGenericAuth(authTypeSelect.value);
+
+  if (typeSelect) {
+    typeSelect.addEventListener('change', function () { update(this.value); });
+  }
+  if (authTypeSelect) {
+    authTypeSelect.addEventListener('change', function () { updateGenericAuth(this.value); });
+  }
+
+  // Custom field mapping rows
+  document.getElementById('cf-add').addEventListener('click', function () {
+    var tbody = document.querySelector('#custom-fields-table tbody');
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td><input type="text" name="custom_field_src[]" placeholder="source.field.path" style="width:220px"></td>'
+                 + '<td><input type="text" name="custom_field_dst[]" placeholder="host_address or tag:name" style="width:220px"></td>'
+                 + '<td><button type="button" class="cf-remove link-button" style="color:#f05050">×</button></td>';
+    tbody.appendChild(tr);
+  });
+
+  document.querySelector('#custom-fields-table').addEventListener('click', function (e) {
+    if (e.target.classList.contains('cf-remove')) {
+      e.target.closest('tr').remove();
+    }
+  });
+}());
+</script>
+</div>

@@ -1,0 +1,219 @@
+<?php
+/** @var \Icinga\Web\View $this */
+$rule = $this->rule ?? [];
+
+// Normalize to array-of-groups.
+// Legacy flat format [{field,operator,value},...] -> wrap in one group.
+// New grouped format [[{...}],[{...}]] -> use as-is.
+$rawConds = !empty($rule['conditions'])
+    ? (is_string($rule['conditions']) ? (json_decode($rule['conditions'], true) ?? []) : (array)$rule['conditions'])
+    : [];
+if (!empty($rawConds) && isset($rawConds[0]['field'])) {
+    $conditionGroups = [$rawConds];
+} elseif (!empty($rawConds)) {
+    $conditionGroups = $rawConds;
+} else {
+    $conditionGroups = [[['field' => '', 'operator' => 'eq', 'value' => '']]];
+}
+
+$syslogFields    = ['host_address','host_name','program','facility','severity','message'];
+$syslogOperators = ['eq','ne','contains','startswith','endswith','regex','lt','lte','gt','gte'];
+?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<?php if (!empty($this->error)): ?>
+<div class="error-message"><?= $this->escape($this->error) ?></div>
+<?php endif ?>
+
+<form method="post"
+      action="<?= $this->href($this->ruleId ? 'syslog/filter/edit' : 'syslog/filter/add', $this->ruleId ? ['id' => $this->ruleId] : []) ?>"
+      class="icinga-form icinga-controls">
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="f-name"><?= $this->translate('Name') ?></label></div>
+    <input type="text" id="f-name" name="name" required
+           value="<?= $this->escape($rule['name'] ?? '') ?>">
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="f-desc"><?= $this->translate('Description') ?></label></div>
+    <input type="text" id="f-desc" name="description"
+           value="<?= $this->escape($rule['description'] ?? '') ?>">
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="f-prio"><?= $this->translate('Priority') ?></label></div>
+    <input type="number" id="f-prio" name="priority" style="width:80px"
+           value="<?= (int)($rule['priority'] ?? 100) ?>">
+    <p class="description"><?= $this->translate('Lower priority = evaluated first.') ?></p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-enabled"><?= $this->translate('Enabled') ?></label></div>
+    <input type="checkbox" id="cb-enabled" name="enabled" value="1" class="sr-only"
+           <?= (!isset($rule['enabled']) || $rule['enabled']) ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-enabled"><?= $this->translate('Rule enabled') ?></label>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Action') ?></label></div>
+    <select name="action" id="f-action" onchange="toggleParam()">
+      <?php foreach (['drop', 'accept', 'set_severity', 'add_tag'] as $a): ?>
+      <option value="<?= $a ?>" <?= ($rule['action'] ?? 'drop') === $a ? 'selected' : '' ?>><?= $a ?></option>
+      <?php endforeach ?>
+    </select>
+  </div>
+
+  <div class="control-group" id="param-row" <?= in_array($rule['action'] ?? 'drop', ['set_severity','add_tag']) ? '' : 'style="display:none"' ?>>
+    <div class="control-label-group"><label for="f-param"><?= $this->translate('Action Param') ?></label></div>
+    <input type="text" id="f-param" name="action_param"
+           value="<?= $this->escape($rule['action_param'] ?? '') ?>"
+           placeholder="<?= $this->translate('severity level or tag name') ?>">
+  </div>
+
+  <h3><?= $this->translate('Conditions') ?>
+    <span class="cond-hint"><?= $this->translate('conditions within a group are AND-ed — groups are OR-ed') ?></span>
+  </h3>
+
+  <div id="condition-groups">
+  <?php foreach ($conditionGroups as $gIdx => $group): ?>
+    <?php if ($gIdx > 0): ?><div class="cond-group-or-sep">OR</div><?php endif ?>
+    <div class="condition-group" data-g-idx="<?= $gIdx ?>">
+      <div class="condition-rows">
+      <?php foreach ((array)$group as $cIdx => $cond): ?>
+        <?php if ($cIdx > 0): ?><div class="cond-and-sep">AND</div><?php endif ?>
+        <div class="condition-row">
+          <select name="cond_field[<?= $gIdx ?>][]">
+            <?php foreach ($syslogFields as $f): ?>
+            <option value="<?= $f ?>" <?= ($cond['field'] ?? '') === $f ? 'selected' : '' ?>><?= $f ?></option>
+            <?php endforeach ?>
+          </select>
+          <select name="cond_operator[<?= $gIdx ?>][]">
+            <?php foreach ($syslogOperators as $op): ?>
+            <option value="<?= $op ?>" <?= ($cond['operator'] ?? 'eq') === $op ? 'selected' : '' ?>><?= $op ?></option>
+            <?php endforeach ?>
+          </select>
+          <input type="text" name="cond_value[<?= $gIdx ?>][]"
+                 value="<?= $this->escape($cond['value'] ?? '') ?>">
+          <button type="button" class="link-button remove-cond-btn">&times;</button>
+        </div>
+      <?php endforeach ?>
+      </div>
+      <div class="condition-group-footer">
+        <button type="button" class="link-button add-cond-btn">+ <?= $this->translate('Add condition') ?></button>
+        <button type="button" class="link-button remove-group-btn"><?= $this->translate('Remove group') ?></button>
+      </div>
+    </div>
+  <?php endforeach ?>
+  </div>
+  <button type="button" id="add-group" class="link-button" style="margin-top:8px">
+    + <?= $this->translate('Add group (OR)') ?>
+  </button>
+
+  <div class="control-group form-controls" style="margin-top:16px">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save') ?></button>
+    <a href="<?= $this->href('syslog/filter') ?>" class="link-button"><?= $this->translate('Cancel') ?></a>
+  </div>
+</form>
+
+<script>
+(function() {
+var fieldOpts = <?= json_encode($syslogFields, JSON_UNESCAPED_UNICODE) ?>;
+var opOpts    = <?= json_encode($syslogOperators, JSON_UNESCAPED_UNICODE) ?>;
+var gCounter  = <?= count($conditionGroups) ?>;
+
+function selHtml(name, opts, def) {
+  return '<select name="' + name + '">'
+    + opts.map(function(o) { return '<option value="' + o + '"' + (o === def ? ' selected' : '') + '>' + o + '</option>'; }).join('')
+    + '</select>';
+}
+
+function makeRow(gIdx) {
+  var d = document.createElement('div');
+  d.className = 'condition-row';
+  d.innerHTML = selHtml('cond_field[' + gIdx + '][]', fieldOpts, '')
+    + selHtml('cond_operator[' + gIdx + '][]', opOpts, 'eq')
+    + '<input type="text" name="cond_value[' + gIdx + '][]">'
+    + '<button type="button" class="link-button remove-cond-btn">×</button>';
+  return d;
+}
+
+function refreshAndSeps(groupEl) {
+  groupEl.querySelectorAll('.cond-and-sep').forEach(function(e) { e.remove(); });
+  var rows = groupEl.querySelectorAll('.condition-rows > .condition-row');
+  var container = groupEl.querySelector('.condition-rows');
+  rows.forEach(function(row, i) {
+    if (i > 0) {
+      var sep = document.createElement('div');
+      sep.className = 'cond-and-sep';
+      sep.textContent = 'AND';
+      container.insertBefore(sep, row);
+    }
+  });
+}
+
+function refreshOrSeps() {
+  document.querySelectorAll('.cond-group-or-sep').forEach(function(e) { e.remove(); });
+  var groups = document.querySelectorAll('#condition-groups > .condition-group');
+  groups.forEach(function(g, i) {
+    if (i > 0) {
+      var sep = document.createElement('div');
+      sep.className = 'cond-group-or-sep';
+      sep.textContent = 'OR';
+      g.parentNode.insertBefore(sep, g);
+    }
+  });
+}
+
+function makeGroup(gIdx) {
+  var g = document.createElement('div');
+  g.className = 'condition-group';
+  g.dataset.gIdx = gIdx;
+  var rows = document.createElement('div');
+  rows.className = 'condition-rows';
+  rows.appendChild(makeRow(gIdx));
+  var footer = document.createElement('div');
+  footer.className = 'condition-group-footer';
+  footer.innerHTML = '<button type="button" class="link-button add-cond-btn">+ <?= $this->translate('Add condition') ?></button>'
+    + ' <button type="button" class="link-button remove-group-btn"><?= $this->translate('Remove group') ?></button>';
+  g.appendChild(rows);
+  g.appendChild(footer);
+  return g;
+}
+
+document.getElementById('add-group').addEventListener('click', function() {
+  var gIdx = gCounter++;
+  document.getElementById('condition-groups').appendChild(makeGroup(gIdx));
+  refreshOrSeps();
+});
+
+document.addEventListener('click', function(e) {
+  if (e.target.classList.contains('add-cond-btn')) {
+    var group = e.target.closest('.condition-group');
+    group.querySelector('.condition-rows').appendChild(makeRow(group.dataset.gIdx));
+    refreshAndSeps(group);
+  }
+  if (e.target.classList.contains('remove-cond-btn')) {
+    var group = e.target.closest('.condition-group');
+    if (group.querySelectorAll('.condition-rows > .condition-row').length > 1) {
+      e.target.closest('.condition-row').remove();
+      refreshAndSeps(group);
+    }
+  }
+  if (e.target.classList.contains('remove-group-btn')) {
+    if (document.querySelectorAll('#condition-groups > .condition-group').length > 1) {
+      e.target.closest('.condition-group').remove();
+      refreshOrSeps();
+    }
+  }
+});
+
+function toggleParam() {
+  var a = document.getElementById('f-action').value;
+  document.getElementById('param-row').style.display = (a === 'set_severity' || a === 'add_tag') ? '' : 'none';
+}
+})();
+</script>
+</div>

@@ -1,0 +1,46 @@
+; syslog-satellite.conf.example
+; ============================================================
+; Satellite daemon configuration for distributed syslog collection.
+; Copy to /etc/icingaweb2/modules/syslog/config.ini and adjust.
+;
+; The satellite collects syslog messages locally and forwards them
+; to the central server via the HTTP ingest API.
+;
+; Setup:
+;   1. Install the receiver on the satellite:
+;        rsync -av daemon/ satellite:/opt/syslog-daemon/
+;        chmod +x /opt/syslog-daemon/syslog-receiver.py
+;        chmod +x /opt/syslog-daemon/syslog-beacon.py
+;   2. Edit both scripts: set INGEST_URL/BEACON_URL, ICINGA_USER,
+;      ICINGA_PASS, SATELLITE_ID.
+;   3. Install systemd units:
+;        cp syslog-receiver.service syslog-beacon.service syslog-beacon.timer \
+;           /etc/systemd/system/
+;        systemctl daemon-reload
+;        systemctl enable --now syslog-receiver syslog-beacon.timer
+;   4. Create a machine IcingaWeb2 user with the syslog/ingest permission.
+; ============================================================
+
+[daemon]
+; Satellite mode: collect locally and forward to central via HTTP (no DB needed)
+; The receiver script handles this — no daemon process runs on the satellite.
+listen_address    = 0.0.0.0
+listen_port_udp   = 514
+listen_port_tcp   = 514
+user              = syslog
+group             = syslog
+log_level         = INFO
+resolve_hostnames = 1
+
+; Use file spool as a local buffer.
+; Messages received while the central server is unreachable are queued in
+; /var/spool/syslog-daemon/ and flushed once connectivity is restored.
+[spool]
+type = file
+dir  = /var/spool/syslog-daemon
+
+[housekeeping]
+; No local retention needed — central server manages that.
+retention_days              = 0
+retention_acknowledged_days = 0
+auto_ack_hours              = 0

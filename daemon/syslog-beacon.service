@@ -1,0 +1,12 @@
+[Unit]
+Description=Syslog satellite heartbeat (one-shot)
+Documentation=https://github.com/ascii42/icingaweb2-module-syslog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/syslog-daemon/syslog-beacon.py
+SyslogIdentifier=syslog-beacon
+StandardOutput=journal
+StandardError=journal

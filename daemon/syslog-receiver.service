@@ -1,0 +1,17 @@
+[Unit]
+Description=Syslog Receiver (HTTP forwarder to central server)
+Documentation=https://github.com/ascii42/icingaweb2-module-syslog
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/lib/syslog-daemon/syslog-receiver.py
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=syslog-receiver
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

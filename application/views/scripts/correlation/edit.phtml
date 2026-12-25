@@ -1,0 +1,462 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<h2><?= $this->escape($this->title) ?></h2>
+<a href="<?= $this->href('syslog/correlation') ?>">&larr; <?= $this->translate('Back') ?></a>
+
+<?php
+$rule   = $this->rule;
+$isEdit = $rule !== null;
+$formAction = $isEdit
+  ? $this->href('syslog/correlation/edit', ['id' => $rule['id']])
+  : $this->href('syslog/correlation/edit');
+
+$rawConds = !empty($rule['conditions'])
+    ? (is_string($rule['conditions']) ? (json_decode($rule['conditions'], true) ?? []) : (array)$rule['conditions'])
+    : [];
+if (!empty($rawConds) && isset($rawConds[0]['field'])) {
+    $conditionGroups = [$rawConds];
+} elseif (!empty($rawConds)) {
+    $conditionGroups = $rawConds;
+} else {
+    $conditionGroups = [[['field' => '', 'operator' => 'eq', 'value' => '']]];
+}
+
+$rawResConds = !empty($rule['resolve_conditions'])
+    ? (is_string($rule['resolve_conditions']) ? (json_decode($rule['resolve_conditions'], true) ?? []) : (array)$rule['resolve_conditions'])
+    : [];
+if (!empty($rawResConds) && isset($rawResConds[0]['field'])) {
+    $resolveGroups = [$rawResConds];
+} elseif (!empty($rawResConds)) {
+    $resolveGroups = $rawResConds;
+} else {
+    $resolveGroups = [];
+}
+
+$fields = [
+    'host_address' => $this->translate('Host IP'),
+    'host_name'    => $this->translate('Host Name'),
+    'program'      => $this->translate('Program'),
+    'facility'     => $this->translate('Facility'),
+    'severity'     => $this->translate('Severity'),
+    'message'      => $this->translate('Message'),
+];
+$operators = [
+    'eq'         => '=',
+    'ne'         => '!=',
+    'contains'   => 'contains',
+    'startswith' => 'starts with',
+    'endswith'   => 'ends with',
+    'regex'      => 'regex',
+    'lt'         => '<',
+    'lte'        => '<=',
+    'gt'         => '>',
+    'gte'        => '>=',
+];
+?>
+
+<form method="post" action="<?= $formAction ?>" class="icinga-form icinga-controls">
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Rule Name') ?> *</label></div>
+    <input type="text" name="name" required
+           value="<?= $this->escape($rule['name'] ?? '') ?>"
+           placeholder="<?= $this->translate('e.g. SSH Brute-Force') ?>">
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Description') ?></label></div>
+    <input type="text" name="description"
+           value="<?= $this->escape($rule['description'] ?? '') ?>">
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Correlation Type') ?></label></div>
+    <select name="corr_type" id="corr-type-sel">
+      <?php $ct = $rule['corr_type'] ?? 'threshold'; ?>
+      <option value="threshold" <?= $ct === 'threshold'  ? 'selected' : '' ?>>
+        <?= $this->translate('Threshold — N matching events from same host within window') ?>
+      </option>
+      <option value="burst"     <?= $ct === 'burst'      ? 'selected' : '' ?>>
+        <?= $this->translate('Burst — N any events from same host within window (ignore conditions)') ?>
+      </option>
+      <option value="multi_host" <?= $ct === 'multi_host' ? 'selected' : '' ?>>
+        <?= $this->translate('Multi-Host — same pattern from N different hosts within window') ?>
+      </option>
+    </select>
+    <p class="description">
+      <strong><?= $this->translate('Threshold') ?></strong>: <?= $this->translate('Triggers when the same host produces N messages that match the conditions within the time window. Classic for detecting SSH brute-force, error storms, authentication failures.') ?>
+      <strong><?= $this->translate('Burst') ?></strong>: <?= $this->translate('Triggers when any N messages arrive from the same host — conditions are ignored. Useful for detecting flooding/DoS.') ?>
+      <strong><?= $this->translate('Multi-Host') ?></strong>: <?= $this->translate('Triggers when N different hosts produce messages matching the conditions — useful for detecting spreading issues like a worm or config error rollout.') ?>
+    </p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Time Window') ?></label></div>
+    <input type="number" name="window_seconds" min="1" max="86400" style="width:100px"
+           value="<?= (int)($rule['window_seconds'] ?? 60) ?>">
+    <span><?= $this->translate('seconds') ?></span>
+    <p class="description"><?= $this->translate('The daemon counts events within a sliding window of this length.') ?></p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Threshold') ?></label></div>
+    <input type="number" name="threshold" min="1" max="10000" style="width:100px"
+           value="<?= (int)($rule['threshold'] ?? 5) ?>">
+    <span><?= $this->translate('events') ?></span>
+    <p class="description"><?= $this->translate('Trigger when this many events are counted within the window.') ?></p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Cooldown') ?></label></div>
+    <input type="number" name="cooldown_seconds" min="0" max="86400" style="width:100px"
+           value="<?= (int)($rule['cooldown_seconds'] ?? 300) ?>">
+    <span><?= $this->translate('seconds') ?></span>
+    <p class="description"><?= $this->translate('After triggering, suppress re-trigger for this many seconds. 0 = trigger every time the threshold is crossed.') ?></p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Action') ?></label></div>
+    <select name="action" id="corr-action-sel">
+      <?php $ca = $rule['action'] ?? 'notify'; ?>
+      <option value="notify"       <?= $ca === 'notify'       ? 'selected' : '' ?>><?= $this->translate('Notify — push to Icinga Notifications') ?></option>
+      <option value="tag"          <?= $ca === 'tag'          ? 'selected' : '' ?>><?= $this->translate('Tag — add tag to all matching messages') ?></option>
+      <option value="set_severity" <?= $ca === 'set_severity' ? 'selected' : '' ?>><?= $this->translate('Set Severity — override severity on matched messages') ?></option>
+    </select>
+  </div>
+
+  <div class="control-group" id="corr-action-param-group">
+    <div class="control-label-group"><label id="corr-param-label"><?= $this->translate('Action Parameter') ?></label></div>
+    <input type="text" name="action_param" id="corr-action-param"
+           value="<?= $this->escape($rule['action_param'] ?? '') ?>"
+           placeholder="<?= $this->translate('tag name or severity (critical, error, warning…)') ?>">
+    <p class="description" id="corr-param-hint">
+      <?= $this->translate('For tag: the tag string to attach. For set_severity: the new severity value.') ?>
+    </p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-corr-notif"><?= $this->translate('Icinga Notifications') ?></label></div>
+    <input type="checkbox" id="cb-corr-notif" name="notif_enabled" value="1" class="sr-only"
+           <?= ($rule === null || !empty($rule['notif_enabled'])) ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-corr-notif" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-corr-notif"><?= $this->translate('Push triggered incidents to Icinga Notifications') ?></label>
+    <p class="description">
+      <?= $this->translate('Requires') ?>
+      <a href="<?= $this->href('syslog/config/notifications') ?>"><?= $this->translate('Icinga Notifications credentials') ?></a>.
+    </p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-corr-enabled"><?= $this->translate('Enabled') ?></label></div>
+    <input type="checkbox" id="cb-corr-enabled" name="enabled" value="1" class="sr-only"
+           <?= (!isset($rule['enabled']) || $rule['enabled']) ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-corr-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-corr-enabled"><?= $this->translate('Rule enabled') ?></label>
+  </div>
+
+  <script>
+  (function() {
+    var sel  = document.getElementById('corr-action-sel');
+    var grp  = document.getElementById('corr-action-param-group');
+    function update() {
+      grp.style.display = (sel.value === 'notify') ? 'none' : '';
+    }
+    sel.addEventListener('change', update);
+    update();
+  })();
+  </script>
+
+  <h3><?= $this->translate('Match Conditions') ?>
+    <span class="cond-hint"><?= $this->translate('Groups are OR-ed; conditions within a group are AND-ed') ?></span>
+  </h3>
+  <p class="description" id="burst-hint" <?= ($rule['corr_type'] ?? '') === 'burst' ? '' : 'style="display:none"' ?>>
+    <?= $this->translate('Burst type ignores conditions — the threshold is applied to all messages from the same host.') ?>
+  </p>
+
+  <div id="corr-conditions-wrap" <?= ($rule['corr_type'] ?? '') === 'burst' ? 'style="display:none"' : '' ?>>
+  <div id="condition-groups">
+  <?php foreach ($conditionGroups as $gIdx => $group): ?>
+  <div class="condition-group" data-g-idx="<?= $gIdx ?>">
+    <div class="condition-rows">
+    <?php foreach ($group as $i => $cond): ?>
+    <div class="condition-row">
+      <select name="cond_field[<?= $gIdx ?>][]" style="min-width:120px">
+        <option value=""><?= $this->translate('— field —') ?></option>
+        <?php foreach ($fields as $fVal => $fLabel): ?>
+        <option value="<?= $fVal ?>" <?= (($cond['field'] ?? '') === $fVal) ? 'selected' : '' ?>>
+          <?= $fLabel ?>
+        </option>
+        <?php endforeach ?>
+      </select>
+      <select name="cond_operator[<?= $gIdx ?>][]" style="min-width:100px">
+        <?php foreach ($operators as $oVal => $oLabel): ?>
+        <option value="<?= $oVal ?>" <?= (($cond['operator'] ?? 'eq') === $oVal) ? 'selected' : '' ?>>
+          <?= $oLabel ?>
+        </option>
+        <?php endforeach ?>
+      </select>
+      <input type="text" name="cond_value[<?= $gIdx ?>][]"
+             value="<?= $this->escape($cond['value'] ?? '') ?>"
+             placeholder="<?= $this->translate('value') ?>" style="flex:1">
+      <button type="button" class="link-button cond-remove-btn" style="color:#e74c3c;white-space:nowrap">
+        <?= $this->translate('Remove') ?>
+      </button>
+    </div>
+    <?php endforeach ?>
+    </div>
+    <div class="condition-group-footer">
+      <button type="button" class="link-button cond-add-btn" style="font-size:.85em">
+        + <?= $this->translate('AND condition') ?>
+      </button>
+      <button type="button" class="link-button cond-remove-group-btn" style="font-size:.85em;color:#e74c3c">
+        <?= $this->translate('Remove group') ?>
+      </button>
+    </div>
+  </div>
+  <?php endforeach ?>
+  </div>
+
+  <div style="margin-top:.5rem">
+    <button type="button" class="link-button" id="add-group-btn" style="font-weight:bold">
+      + <?= $this->translate('OR group') ?>
+    </button>
+  </div>
+  </div><!-- #corr-conditions-wrap -->
+
+  <h3><?= $this->translate('MITRE ATT&CK Classification') ?>
+    <span class="cond-hint"><?= $this->translate('Optional — used in the MITRE dashboard') ?></span>
+  </h3>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Tactic') ?></label></div>
+    <input type="text" name="mitre_tactic"
+           value="<?= $this->escape($rule['mitre_tactic'] ?? '') ?>"
+           placeholder="<?= $this->translate('e.g. Credential Access') ?>"
+           style="max-width:280px">
+    <p class="description"><?= $this->translate('MITRE ATT&CK tactic name (e.g. Initial Access, Credential Access, Impact).') ?></p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Technique ID') ?></label></div>
+    <input type="text" name="mitre_technique_id"
+           value="<?= $this->escape($rule['mitre_technique_id'] ?? '') ?>"
+           placeholder="<?= $this->translate('e.g. T1110 or T1110.003') ?>"
+           style="max-width:140px">
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Technique Name') ?></label></div>
+    <input type="text" name="mitre_technique_name"
+           value="<?= $this->escape($rule['mitre_technique_name'] ?? '') ?>"
+           placeholder="<?= $this->translate('e.g. Brute Force: Password Spraying') ?>"
+           style="max-width:360px">
+  </div>
+
+  <h3><?= $this->translate('Auto-Resolve') ?>
+    <span class="cond-hint"><?= $this->translate('Optional — when a matching message arrives, open incidents from this rule on the same host are auto-acknowledged') ?></span>
+  </h3>
+  <p class="description" style="margin-bottom:8px">
+    <?= $this->translate('Example: for an SSH Brute-Force rule, add a resolve condition for "program = sshd AND message contains Accepted" so a successful login from the same host resolves the incident.') ?>
+  </p>
+
+  <div id="resolve-condition-groups">
+  <?php foreach ($resolveGroups as $gIdx => $group): ?>
+  <div class="condition-group" data-rg-idx="<?= $gIdx ?>">
+    <div class="condition-rows">
+    <?php foreach ($group as $i => $cond): ?>
+    <div class="condition-row">
+      <select name="res_cond_field[<?= $gIdx ?>][]" style="min-width:120px">
+        <option value=""><?= $this->translate('— field —') ?></option>
+        <?php foreach ($fields as $fVal => $fLabel): ?>
+        <option value="<?= $fVal ?>" <?= (($cond['field'] ?? '') === $fVal) ? 'selected' : '' ?>><?= $fLabel ?></option>
+        <?php endforeach ?>
+      </select>
+      <select name="res_cond_operator[<?= $gIdx ?>][]" style="min-width:100px">
+        <?php foreach ($operators as $oVal => $oLabel): ?>
+        <option value="<?= $oVal ?>" <?= (($cond['operator'] ?? 'eq') === $oVal) ? 'selected' : '' ?>><?= $oLabel ?></option>
+        <?php endforeach ?>
+      </select>
+      <input type="text" name="res_cond_value[<?= $gIdx ?>][]"
+             value="<?= $this->escape($cond['value'] ?? '') ?>"
+             placeholder="<?= $this->translate('value') ?>" style="flex:1">
+      <button type="button" class="link-button res-cond-remove-btn" style="color:#e74c3c;white-space:nowrap">
+        <?= $this->translate('Remove') ?>
+      </button>
+    </div>
+    <?php endforeach ?>
+    </div>
+    <div class="condition-group-footer">
+      <button type="button" class="link-button res-cond-add-btn" style="font-size:.85em">
+        + <?= $this->translate('AND condition') ?>
+      </button>
+      <button type="button" class="link-button res-cond-remove-group-btn" style="font-size:.85em;color:#e74c3c">
+        <?= $this->translate('Remove group') ?>
+      </button>
+    </div>
+  </div>
+  <?php endforeach ?>
+  </div>
+
+  <div style="margin-top:.5rem">
+    <button type="button" class="link-button" id="res-add-group-btn" style="font-weight:bold">
+      + <?= $this->translate('OR group') ?>
+    </button>
+    <?php if (empty($resolveGroups)): ?>
+      <span class="description" style="margin-left:8px"><?= $this->translate('No resolve conditions — feature disabled.') ?></span>
+    <?php endif ?>
+  </div>
+
+  <div class="control-group form-controls" style="margin-top:16px">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save Rule') ?></button>
+    <a href="<?= $this->href('syslog/correlation') ?>" class="link-button"><?= $this->translate('Cancel') ?></a>
+  </div>
+</form>
+
+<script>
+(function() {
+  var FIELDS = <?= json_encode(array_map(null, array_keys($fields), array_values($fields))) ?>;
+  var OPS    = <?= json_encode(array_map(null, array_keys($operators), array_values($operators))) ?>;
+
+  var gCounter = <?= count($conditionGroups) ?>;
+
+  function fieldOptions(selected) {
+    var html = '<option value=""><?= $this->translate('— field —') ?></option>';
+    FIELDS.forEach(function(pair) {
+      html += '<option value="' + pair[0] + '"' + (pair[0] === selected ? ' selected' : '') + '>'
+              + pair[1] + '</option>';
+    });
+    return html;
+  }
+  function opOptions(selected) {
+    var html = '';
+    OPS.forEach(function(pair) {
+      html += '<option value="' + pair[0] + '"' + (pair[0] === selected ? ' selected' : '') + '>'
+              + pair[1] + '</option>';
+    });
+    return html;
+  }
+
+  function makeRow(gIdx) {
+    var div = document.createElement('div');
+    div.className = 'condition-row';
+    div.innerHTML =
+      '<select name="cond_field[' + gIdx + '][]" style="min-width:120px">' + fieldOptions('') + '</select>'
+      + '<select name="cond_operator[' + gIdx + '][]" style="min-width:100px">' + opOptions('eq') + '</select>'
+      + '<input type="text" name="cond_value[' + gIdx + '][]" placeholder="<?= $this->translate('value') ?>" style="flex:1">'
+      + '<button type="button" class="link-button cond-remove-btn" style="color:#e74c3c;white-space:nowrap"><?= $this->translate('Remove') ?></button>';
+    return div;
+  }
+
+  function makeGroup(gIdx) {
+    var div = document.createElement('div');
+    div.className   = 'condition-group';
+    div.dataset.gIdx = gIdx;
+    div.innerHTML =
+      '<div class="condition-rows"></div>'
+      + '<div class="condition-group-footer">'
+      + '<button type="button" class="link-button cond-add-btn" style="font-size:.85em">+ <?= $this->translate('AND condition') ?></button>'
+      + '<button type="button" class="link-button cond-remove-group-btn" style="font-size:.85em;color:#e74c3c"><?= $this->translate('Remove group') ?></button>'
+      + '</div>';
+    div.querySelector('.condition-rows').appendChild(makeRow(gIdx));
+    return div;
+  }
+
+  function getGroupIdx(groupEl) {
+    return parseInt(groupEl.dataset.gIdx, 10);
+  }
+
+  var container = document.getElementById('condition-groups');
+
+  container.addEventListener('click', function(e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+
+    if (btn.classList.contains('cond-add-btn')) {
+      var groupEl = btn.closest('.condition-group');
+      groupEl.querySelector('.condition-rows').appendChild(makeRow(getGroupIdx(groupEl)));
+    }
+
+    if (btn.classList.contains('cond-remove-btn')) {
+      var rowEl   = btn.closest('.condition-row');
+      var groupEl = rowEl.closest('.condition-group');
+      var rows    = groupEl.querySelectorAll('.condition-row');
+      if (rows.length > 1) rowEl.remove();
+    }
+
+    if (btn.classList.contains('cond-remove-group-btn')) {
+      var groupEl = btn.closest('.condition-group');
+      var groups  = container.querySelectorAll('.condition-group');
+      if (groups.length > 1) groupEl.remove();
+    }
+  });
+
+  document.getElementById('add-group-btn').addEventListener('click', function() {
+    container.appendChild(makeGroup(gCounter++));
+  });
+
+  // Show/hide conditions based on correlation type
+  var typeSel  = document.getElementById('corr-type-sel');
+  var wrap     = document.getElementById('corr-conditions-wrap');
+  var burstHint = document.getElementById('burst-hint');
+  function updateType() {
+    var isBurst = typeSel.value === 'burst';
+    wrap.style.display      = isBurst ? 'none' : '';
+    burstHint.style.display = isBurst ? '' : 'none';
+  }
+  typeSel.addEventListener('change', updateType);
+  updateType();
+
+  // Resolve conditions builder
+  var resCounter = <?= count($resolveGroups) ?>;
+  var resContainer = document.getElementById('resolve-condition-groups');
+
+  function resRow(gIdx) {
+    var div = document.createElement('div');
+    div.className = 'condition-row';
+    div.innerHTML =
+      '<select name="res_cond_field[' + gIdx + '][]" style="min-width:120px">' + fieldOptions('') + '</select>'
+      + '<select name="res_cond_operator[' + gIdx + '][]" style="min-width:100px">' + opOptions('eq') + '</select>'
+      + '<input type="text" name="res_cond_value[' + gIdx + '][]" placeholder="<?= $this->translate('value') ?>" style="flex:1">'
+      + '<button type="button" class="link-button res-cond-remove-btn" style="color:#e74c3c;white-space:nowrap"><?= $this->translate('Remove') ?></button>';
+    return div;
+  }
+
+  function resGroup(gIdx) {
+    var div = document.createElement('div');
+    div.className = 'condition-group';
+    div.dataset.rgIdx = gIdx;
+    div.innerHTML =
+      '<div class="condition-rows"></div>'
+      + '<div class="condition-group-footer">'
+      + '<button type="button" class="link-button res-cond-add-btn" style="font-size:.85em">+ <?= $this->translate('AND condition') ?></button>'
+      + '<button type="button" class="link-button res-cond-remove-group-btn" style="font-size:.85em;color:#e74c3c"><?= $this->translate('Remove group') ?></button>'
+      + '</div>';
+    div.querySelector('.condition-rows').appendChild(resRow(gIdx));
+    return div;
+  }
+
+  resContainer.addEventListener('click', function(e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.classList.contains('res-cond-add-btn')) {
+      var g = btn.closest('.condition-group');
+      g.querySelector('.condition-rows').appendChild(resRow(parseInt(g.dataset.rgIdx, 10)));
+    }
+    if (btn.classList.contains('res-cond-remove-btn')) {
+      var row = btn.closest('.condition-row');
+      var g   = row.closest('.condition-group');
+      if (g.querySelectorAll('.condition-row').length > 1) row.remove();
+    }
+    if (btn.classList.contains('res-cond-remove-group-btn')) {
+      var g = btn.closest('.condition-group');
+      if (resContainer.querySelectorAll('.condition-group').length > 1) g.remove();
+    }
+  });
+
+  document.getElementById('res-add-group-btn').addEventListener('click', function() {
+    resContainer.appendChild(resGroup(resCounter++));
+  });
+}());
+</script>
+</div>

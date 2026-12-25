@@ -1,0 +1,137 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<p class="description">
+  <?= $this->translate('Filter rules are evaluated by the syslog daemon before writing to the database. Rules run in priority order (lowest first); the first matching rule decides the action.') ?>
+</p>
+
+<?php if ($this->canManage): ?>
+<p style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  <a href="<?= $this->href('syslog/filter/add') ?>" class="btn-primary">
+    + <?= $this->translate('Add Rule') ?>
+  </a>
+  <form method="post" action="<?= $this->href('syslog/filter/loadseveritydefaults') ?>" style="display:inline">
+    <button type="submit" class="btn-default"
+            title="<?= $this->translate('Load pre-built set_severity rules: promote SSH failures/OOM/disk errors/kernel panics; demote DHCP/NTP noise') ?>">
+      <?= $this->translate('Load Default Severity Rules') ?>
+    </button>
+  </form>
+  <form method="post" action="<?= $this->href('syslog/filter/loaddefaults') ?>" style="display:inline-flex;gap:4px;align-items:center">
+    <select name="vendor" class="toolbar-select">
+      <option value="fortigate"><?= $this->translate('FortiGate') ?></option>
+      <option value="cisco"><?= $this->translate('Cisco IOS / NX-OS') ?></option>
+      <option value="linux"><?= $this->translate('Linux system') ?></option>
+      <option value="windows"><?= $this->translate('Windows (WEC/NXLog)') ?></option>
+    </select>
+    <button type="submit" class="btn-default"><?= $this->translate('Load vendor rules') ?></button>
+  </form>
+  <button type="button" class="btn-default"
+          onclick="window.location.href='<?= $this->href('syslog/filter/export') ?>'">
+    &#x21E9; <?= $this->translate('Export Rules (JSON)') ?>
+  </button>
+  <button type="button" class="btn-default" id="toggle-filter-import">
+    &#x21E7; <?= $this->translate('Import Rules') ?>
+  </button>
+</p>
+<div id="filter-import-wrap" style="display:none;margin-bottom:12px;max-width:560px">
+  <form method="post" action="<?= $this->href('syslog/filter/import') ?>" enctype="multipart/form-data">
+    <p style="margin:0 0 6px;font-size:.88em;color:var(--text-color-light,rgba(255,255,255,.65))">
+      <?= $this->translate('Select a JSON file exported from this module. Rules with the same name are skipped (INSERT IGNORE).') ?>
+    </p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input type="file" name="rulefile" accept=".json" required style="flex:1;min-width:200px">
+      <button type="submit" class="btn-primary"><?= $this->translate('Import') ?></button>
+    </div>
+  </form>
+</div>
+<script>
+document.getElementById('toggle-filter-import').addEventListener('click', function() {
+  var el = document.getElementById('filter-import-wrap');
+  el.style.display = el.style.display === 'none' ? '' : 'none';
+});
+</script>
+<?php endif ?>
+
+<?php if (empty($this->rules)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No filter rules defined. All messages are written to the database.') ?></p>
+<?php else: ?>
+<table class="common-table">
+  <thead>
+    <tr>
+      <th><?= $this->translate('Priority') ?></th>
+      <th><?= $this->translate('Name') ?></th>
+      <th><?= $this->translate('Action') ?></th>
+      <th><?= $this->translate('Conditions') ?></th>
+      <th><?= $this->translate('Status') ?></th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+  <?php foreach ($this->rules as $rule): ?>
+    <?php
+      $rawConds = is_string($rule['conditions']) ? (json_decode($rule['conditions'], true) ?? []) : (array)$rule['conditions'];
+      $condGroups = (!empty($rawConds) && is_array($rawConds[0]) && !isset($rawConds[0]['field']))
+          ? $rawConds : [$rawConds];
+    ?>
+    <tr class="filter-rule <?= $rule['enabled'] ? '' : 'disabled' ?>">
+      <td><?= (int)$rule['priority'] ?></td>
+      <td>
+        <strong><?= $this->escape($rule['name']) ?></strong>
+        <?php if (!empty($rule['description'])): ?>
+          <br><span class="description"><?= $this->escape($rule['description']) ?></span>
+        <?php endif ?>
+      </td>
+      <td>
+        <span class="badge action-<?= $this->escape($rule['action']) ?>">
+          <?= strtoupper($this->escape($rule['action'])) ?>
+        </span>
+        <?php if (!empty($rule['action_param'])): ?>
+          <code><?= $this->escape($rule['action_param']) ?></code>
+        <?php endif ?>
+      </td>
+      <td class="conditions-cell">
+        <?php foreach ($condGroups as $gi => $group): ?>
+          <?php if ($gi > 0): ?>
+            <span class="condition"><em style="color:var(--text-color-light,rgba(255,255,255,.65))">OR</em></span>
+          <?php endif ?>
+          <?php foreach ((array)$group as $ci => $cond): ?>
+            <?php if ($ci > 0): ?>
+              <span class="condition"><em style="color:var(--text-color-light,rgba(255,255,255,.65))">AND</em></span>
+            <?php endif ?>
+            <span class="condition">
+              <code><?= $this->escape($cond['field'] ?? '') ?></code>
+              <?= $this->escape($cond['operator'] ?? '') ?>
+              <em><?= $this->escape($cond['value'] ?? '') ?></em>
+            </span>
+          <?php endforeach ?>
+        <?php endforeach ?>
+      </td>
+      <td><?= $rule['enabled']
+            ? '<span class="badge state-ok">ENABLED</span>'
+            : '<span class="badge state-critical">DISABLED</span>' ?></td>
+      <td class="action-cell">
+        <?php if ($this->canManage): ?>
+        <a href="<?= $this->href('syslog/filter/edit', ['id' => $rule['id']]) ?>">
+          <?= $this->translate('Edit') ?>
+        </a>
+        |
+        <?php $toggleUrl = $this->href('syslog/filter/toggle', ['id' => $rule['id'], 'enabled' => ($rule['enabled'] ? '0' : '1')]) ?>
+        <form method="post" action="<?= $toggleUrl ?>" style="display:inline">
+          <button type="submit" class="link-button">
+            <?= $rule['enabled'] ? $this->translate('Disable') : $this->translate('Enable') ?>
+          </button>
+        </form>
+        |
+        <form method="post" action="<?= $this->href('syslog/filter/delete', ['id' => $rule['id']]) ?>"
+              style="display:inline"
+              onsubmit="return confirm('<?= $this->translate('Delete this rule?') ?>')">
+          <button type="submit" class="link-button"><?= $this->translate('Delete') ?></button>
+        </form>
+        <?php endif ?>
+      </td>
+    </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>

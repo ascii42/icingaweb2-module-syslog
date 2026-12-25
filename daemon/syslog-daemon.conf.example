@@ -1,0 +1,136 @@
+; syslog-daemon.conf.example
+; Copy to /etc/icingaweb2/modules/syslog/config.ini and adjust.
+
+[database]
+type     = mysql
+host     = localhost
+port     = 3306
+dbname   = icingasyslog
+username = icingaweb2
+password = change_me
+
+[daemon]
+listen_address    = 0.0.0.0
+listen_port_udp   = 514
+listen_port_tcp   = 514
+user              = icinga-syslog
+group             = icinga-syslog
+pid_file          = /var/run/syslog-daemon.pid
+log_file          = /var/log/icingaweb2/syslog-daemon.log
+log_level         = INFO
+resolve_hostnames = 1
+dedup_enabled     = 1
+
+; How often (seconds) to reload filter and correlation rules from the database
+filter_reload_interval = 60
+
+[housekeeping]
+retention_days              = 90
+retention_acknowledged_days = 30
+; Auto-acknowledge unacknowledged messages older than this many hours (0 = disabled)
+auto_ack_hours              = 0
+
+; Spool type: none | file | redis
+; Use 'file' or 'redis' to decouple UDP/TCP receive from DB writes.
+; Useful for high-volume environments or unreliable DB connectivity.
+[spool]
+type     = none
+dir      = /var/spool/syslog-daemon
+fallback = none
+
+; Redis spool (only used when [spool] type = redis)
+; Use port 6382 to avoid conflicts with default Redis (6379),
+; IcingaDB Redis (6380), and SNMP Traps module Redis (6381).
+[redis]
+host     = 127.0.0.1
+port     = 6382
+password =
+list_key = syslog:incoming
+db       = 1
+
+; Icinga Notifications integration — syslog messages (source type: syslog)
+; unix://  = OS-user auth (no password) — add icinga-syslog to icinga-notifications group
+; http(s)  = Basic Auth (TCP listener must be enabled in icinga-notifications config.yml)
+; Leave url empty to disable.
+[notifications]
+url      =
+; url    = unix:///run/icinga-notifications/api.sock
+; url    = http://localhost:5680
+; username =
+; password =
+; verify_ssl = 0
+
+; Icinga Notifications integration — correlation incidents (source type: syslog-incident)
+; Optional. If configured, correlation incidents are pushed via this separate source,
+; enabling distinct event rules for incidents with their own filter columns
+; (syslog_incident_rule_id, source_host, severity, corr_type).
+; If omitted, incidents fall back to [notifications] above (source type syslog).
+[notifications_incident]
+url      =
+; url    = unix:///run/icinga-notifications/api.sock
+; url    = http://localhost:5680
+; username =
+; password =
+; verify_ssl = 0
+
+; Correlation engine — evaluated per-event in the daemon
+[correlation]
+; How often (seconds) to evaluate cooldown expiry and flush old window state
+tick_interval = 10
+
+; -------------------------------------------------------------------------
+; External log source pollers
+; -------------------------------------------------------------------------
+; These sections let the daemon actively pull log entries from external
+; systems (Elasticsearch, Graylog) and feed them through the same filter,
+; correlation, and notification pipeline as UDP/TCP syslog messages.
+;
+; Pollers keep a cursor in the spool dir so they only fetch new messages.
+; Set enabled = 1 to activate a poller; leave at 0 to disable.
+
+[elasticsearch]
+enabled          = 0
+host             = localhost
+port             = 9200
+scheme           = http
+; Index pattern — wildcards OK
+index            = logs-*
+; Lucene query string (default: all)
+query            = *
+; Seconds between polls
+poll_interval    = 30
+; Max hits per poll cycle
+fetch_size       = 500
+; How far back to start on first run (seconds)
+initial_lookback = 300
+; HTTP Basic Auth (leave empty for no auth)
+username         =
+password         =
+; Set to 1 to verify TLS certificates
+verify_ssl       = 0
+; Field name mappings (ECS / Filebeat defaults shown)
+field_time       = @timestamp
+field_host       = host.name
+field_message    = message
+field_severity   = log.level
+field_program    = process.name
+
+[graylog]
+enabled          = 0
+host             = localhost
+port             = 9000
+scheme           = http
+; Graylog API token (create in System > Users > API tokens)
+token            =
+; Restrict to a specific stream ID (leave empty for all)
+stream_id        =
+; Message search query (Graylog query syntax, default: all)
+query            = *
+; Seconds between polls
+poll_interval    = 30
+; Max messages per poll cycle
+fetch_size       = 500
+; How far back to start on first run (seconds)
+initial_lookback = 300
+; Set to 1 to verify TLS certificates
+verify_ssl       = 0

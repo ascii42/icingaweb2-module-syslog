@@ -1,0 +1,305 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls">
+  <?= $this->tabs ?>
+</div>
+<div class="content">
+<?php $st = $this->daemonStatus; ?>
+<div class="daemon-status">
+  <span class="status-dot <?= $st['running'] ? 'running' : ($st['method'] === 'unknown' ? 'unknown' : 'stopped') ?>"></span>
+  <strong><?= $st['running'] ? $this->translate('Daemon running') : $this->translate('Daemon stopped') ?></strong>
+  <span class="description"><?= $this->escape($st['detail']) ?></span>
+</div>
+
+<div class="daemon-controls icinga-controls">
+  <form method="post" action="<?= $this->href('syslog/config/daemon') ?>" style="display:inline">
+    <button type="submit" name="daemon_start" value="1" class="btn-primary"
+            <?= $st['running'] ? 'disabled' : '' ?>><?= $this->translate('Start') ?></button>
+  </form>
+  <form method="post" action="<?= $this->href('syslog/config/daemon') ?>" style="display:inline">
+    <button type="submit" name="daemon_stop" value="1" class="btn-remove"
+            <?= !$st['running'] ? 'disabled' : '' ?>><?= $this->translate('Stop') ?></button>
+  </form>
+  <form method="post" action="<?= $this->href('syslog/config/daemon') ?>" style="display:inline">
+    <button type="submit" name="daemon_restart" value="1" class="btn-primary"><?= $this->translate('Restart') ?></button>
+  </form>
+</div>
+
+<hr>
+
+<form method="post" action="<?= $this->href('syslog/config/daemon') ?>" class="icinga-form icinga-controls">
+  <h3 style="margin-top:0"><?= $this->translate('Network') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Listen Address') ?></label></div>
+    <input type="text" name="listen_address"
+           value="<?= $this->escape($this->cfg->get('listen_address','0.0.0.0')) ?>"
+           placeholder="0.0.0.0">
+    <p class="description"><?= $this->translate('IP address the daemon listens on. Use 0.0.0.0 for all interfaces.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('UDP Port') ?></label></div>
+    <input type="number" name="listen_port_udp" min="1" max="65535" style="width:100px"
+           value="<?= (int)$this->cfg->get('listen_port_udp',514) ?>">
+    <p class="description"><?= $this->translate('UDP port for syslog messages (default: 514). Ports below 1024 require root or CAP_NET_BIND_SERVICE.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('TCP Port') ?></label></div>
+    <input type="number" name="listen_port_tcp" min="1" max="65535" style="width:100px"
+           value="<?= (int)$this->cfg->get('listen_port_tcp',514) ?>">
+    <p class="description"><?= $this->translate('TCP port for syslog messages (default: 514).') ?></p>
+  </div>
+
+  <h3><?= $this->translate('Process') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Run as User') ?></label></div>
+    <input type="text" name="user"
+           value="<?= $this->escape($this->cfg->get('user','syslog')) ?>">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Run as Group') ?></label></div>
+    <input type="text" name="group"
+           value="<?= $this->escape($this->cfg->get('group','syslog')) ?>">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Log Level') ?></label></div>
+    <?php $logLevel = strtoupper($this->cfg->get('log_level','INFO')); ?>
+    <select name="log_level">
+      <?php foreach (['DEBUG','INFO','WARNING','ERROR'] as $lvl): ?>
+      <option value="<?= $lvl ?>" <?= $logLevel === $lvl ? 'selected' : '' ?>><?= $lvl ?></option>
+      <?php endforeach ?>
+    </select>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-autostart"><?= $this->translate('Autostart') ?></label></div>
+    <input type="checkbox" id="cb-autostart" name="autostart" value="1" class="sr-only"
+           <?= $this->daemonStatus['autostart'] ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-autostart" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-autostart"><?= $this->translate('Start daemon automatically on boot (systemctl enable)') ?></label>
+  </div>
+
+  <h3><?= $this->translate('Message Processing') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-resolve"><?= $this->translate('Resolve Hostnames') ?></label></div>
+    <input type="checkbox" id="cb-resolve" name="resolve_hostnames" value="1" class="sr-only"
+           <?= $this->cfg->get('resolve_hostnames','1') === '1' ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-resolve" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-resolve"><?= $this->translate('Perform a reverse DNS lookup for each message sender') ?></label>
+    <p class="description"><?= $this->translate('May add latency under high message rates.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-dedup"><?= $this->translate('Deduplication') ?></label></div>
+    <input type="checkbox" id="cb-dedup" name="dedup_enabled" value="1" class="sr-only"
+           <?= $this->cfg->get('dedup_enabled','1') === '1' ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-dedup" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-dedup"><?= $this->translate('Merge repeated messages (same host + program + message) into one record and increment a counter') ?></label>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Filter Reload Interval') ?></label></div>
+    <input type="number" name="filter_reload_interval" min="5" style="width:100px"
+           value="<?= (int)$this->cfg->get('filter_reload_interval',60) ?>">
+    <span><?= $this->translate('seconds') ?></span>
+    <p class="description"><?= $this->translate('How often the daemon re-reads filter and correlation rules from the database.') ?></p>
+  </div>
+
+  <h3><?= $this->translate('Message Buffering (Spool)') ?></h3>
+  <?php $spoolType = $this->spool->get('type','none'); ?>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Spool Type') ?></label></div>
+    <select name="spool_type" id="spool-type-sel">
+      <option value="none"  <?= $spoolType === 'none'  ? 'selected' : '' ?>><?= $this->translate('None — direct DB write (default)') ?></option>
+      <option value="file"  <?= $spoolType === 'file'  ? 'selected' : '' ?>><?= $this->translate('File — /var/spool/syslog-daemon') ?></option>
+      <option value="redis" <?= $spoolType === 'redis' ? 'selected' : '' ?>><?= $this->translate('Redis — dedicated instance') ?></option>
+    </select>
+    <p class="description"><?= $this->translate('Decouple UDP/TCP receive from DB writes. Use for high-volume environments (10 000+ messages/min) or when the DB may be temporarily unavailable (e.g. satellite site with unstable connectivity).') ?></p>
+  </div>
+
+  <div id="spool-file-cfg">
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Spool Directory') ?></label></div>
+      <input type="text" name="spool_dir"
+             value="<?= $this->escape($this->spool->get('dir','/var/spool/syslog-daemon')) ?>">
+      <p class="description"><?= $this->translate('Buffered message files are written here and drained each loop iteration. Must be writable by the daemon user.') ?></p>
+    </div>
+  </div>
+
+  <div id="spool-redis-cfg">
+    <div class="control-group">
+      <div class="control-label-group"><label for="cb-redis-fallback"><?= $this->translate('File Fallback') ?></label></div>
+      <input type="checkbox" id="cb-redis-fallback" name="spool_fallback" value="file" class="sr-only"
+             <?= ($this->spool->get('fallback','none') === 'file') ? 'checked' : '' ?>>
+      <label class="toggle-switch" for="cb-redis-fallback" aria-hidden="true"><span class="toggle-slider"></span></label>
+      <label for="cb-redis-fallback"><?= $this->translate('Use file spool as fallback when Redis is unreachable') ?></label>
+      <p class="description"><?= $this->translate('Messages written to the file spool while Redis is down are flushed automatically once Redis recovers.') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Redis Host') ?></label></div>
+      <input type="text" name="redis_host"
+             value="<?= $this->escape($this->redis->get('host','127.0.0.1')) ?>"
+             placeholder="127.0.0.1">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Redis Port') ?></label></div>
+      <input type="number" name="redis_port" min="1" max="65535" style="width:100px"
+             value="<?= (int)$this->redis->get('port',6382) ?>">
+      <p class="description"><?= $this->translate('Default: 6382 (see syslog-redis.conf.example for a dedicated Redis instance).') ?></p>
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('Redis Password') ?></label></div>
+      <input type="password" name="redis_password" autocomplete="new-password"
+             value="<?= $this->escape($this->redis->get('password','')) ?>"
+             placeholder="<?= $this->translate('Leave empty if no auth') ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('List Key') ?></label></div>
+      <input type="text" name="redis_list_key"
+             value="<?= $this->escape($this->redis->get('list_key','syslog:incoming')) ?>">
+    </div>
+    <div class="control-group">
+      <div class="control-label-group"><label><?= $this->translate('DB Index') ?></label></div>
+      <input type="number" name="redis_db" min="0" max="15" style="width:60px"
+             value="<?= (int)$this->redis->get('db',1) ?>">
+    </div>
+  </div>
+
+  <script>
+  (function () {
+    var sel = document.getElementById('spool-type-sel');
+    function update() {
+      var t = sel.value;
+      document.getElementById('spool-file-cfg').style.display  = (t === 'file')  ? '' : 'none';
+      document.getElementById('spool-redis-cfg').style.display = (t === 'redis') ? '' : 'none';
+    }
+    sel.addEventListener('change', update);
+    update();
+  }());
+  </script>
+
+  <h3><?= $this->translate('Housekeeping') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Global Retention') ?></label></div>
+    <input type="number" name="retention_days" min="1" style="width:100px"
+           value="<?= (int)$this->hk->get('retention_days',90) ?>">
+    <span><?= $this->translate('days') ?></span>
+    <p class="description"><?= $this->translate('Default for all messages not covered by a per-severity rule below.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Retention (acknowledged)') ?></label></div>
+    <input type="number" name="retention_acknowledged_days" min="1" style="width:100px"
+           value="<?= (int)$this->hk->get('retention_acknowledged_days',30) ?>">
+    <span><?= $this->translate('days') ?></span>
+    <p class="description"><?= $this->translate('Acknowledged messages older than this are deleted first (before global retention runs).') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Auto-Acknowledge') ?></label></div>
+    <input type="number" name="auto_ack_hours" min="0" style="width:100px"
+           value="<?= (int)$this->hk->get('auto_ack_hours',0) ?>">
+    <span><?= $this->translate('hours') ?></span>
+    <p class="description">
+      <?= $this->translate('Auto-acknowledge all unacknowledged messages older than this many hours. 0 = disabled.') ?>
+    </p>
+  </div>
+
+  <div class="control-group">
+    <div class="control-label-group">
+      <label><?= $this->translate('Per-Severity Retention') ?></label>
+    </div>
+    <div>
+      <?php
+      $sevLabels = [0=>'Emergency',1=>'Alert',2=>'Critical',3=>'Error',4=>'Warning',5=>'Notice',6=>'Info',7=>'Debug'];
+      $sevBadge  = [0=>'severity-emergency',1=>'severity-alert',2=>'severity-critical',3=>'severity-error',
+                    4=>'severity-warning',5=>'severity-notice',6=>'severity-info',7=>'severity-debug'];
+      ?>
+      <table class="common-table" style="width:auto;margin-bottom:4px">
+        <thead>
+          <tr>
+            <th><?= $this->translate('Severity') ?></th>
+            <th><?= $this->translate('Delete after') ?></th>
+            <th><?= $this->translate('Unit') ?></th>
+          </tr>
+        </thead>
+        <tbody>
+        <?php for ($sev = 0; $sev <= 7; $sev++):
+          $cfgKey = 'sev_retention_' . $sev;
+          $rawVal = $this->hk->get($cfgKey, '0');
+          // stored as "Nh" or "Nd"; 0 = use global
+          if (preg_match('/^(\d+)(h|d)$/', (string)$rawVal, $m)) {
+              $sevVal  = (int)$m[1];
+              $sevUnit = $m[2];
+          } else {
+              $sevVal  = 0;
+              $sevUnit = 'h';
+          }
+        ?>
+        <tr>
+          <td><span class="badge <?= $sevBadge[$sev] ?>"><?= strtoupper($sevLabels[$sev]) ?></span></td>
+          <td>
+            <input type="number" name="sev_retention_val_<?= $sev ?>" min="0" style="width:70px"
+                   value="<?= $sevVal ?>">
+          </td>
+          <td>
+            <select name="sev_retention_unit_<?= $sev ?>" style="width:80px">
+              <option value="h" <?= $sevUnit === 'h' ? 'selected' : '' ?>><?= $this->translate('hours') ?></option>
+              <option value="d" <?= $sevUnit === 'd' ? 'selected' : '' ?>><?= $this->translate('days') ?></option>
+            </select>
+          </td>
+        </tr>
+        <?php endfor ?>
+        </tbody>
+      </table>
+      <p class="description"><?= $this->translate('0 = use global retention. Applied before global retention; shorter periods take effect first.') ?></p>
+    </div>
+  </div>
+
+  <h3><?= $this->translate('Incident Housekeeping') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Retention (all incidents)') ?></label></div>
+    <input type="number" name="incident_retention_days" min="0" style="width:100px"
+           value="<?= (int)$this->hk->get('incident_retention_days',180) ?>">
+    <span><?= $this->translate('days') ?></span>
+    <p class="description"><?= $this->translate('Incidents older than this are deleted automatically. 0 = keep forever.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Retention (acknowledged)') ?></label></div>
+    <input type="number" name="incident_retention_acknowledged_days" min="0" style="width:100px"
+           value="<?= (int)$this->hk->get('incident_retention_acknowledged_days',90) ?>">
+    <span><?= $this->translate('days') ?></span>
+    <p class="description"><?= $this->translate('Acknowledged incidents older than this are deleted first. 0 = keep forever.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Auto-Acknowledge') ?></label></div>
+    <input type="number" name="incident_auto_ack_hours" min="0" style="width:100px"
+           value="<?= (int)$this->hk->get('incident_auto_ack_hours',0) ?>">
+    <span><?= $this->translate('hours') ?></span>
+    <p class="description">
+      <?= $this->translate('Auto-acknowledge unacknowledged incidents older than this many hours. 0 = disabled.') ?>
+    </p>
+  </div>
+
+  <h3><?= $this->translate('Statistics Cache') ?></h3>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Cache Driver') ?></label></div>
+    <?php $statsCacheDriver = $this->cfg->get('stats_cache', 'auto'); ?>
+    <select name="stats_cache">
+      <option value="auto"  <?= $statsCacheDriver === 'auto'  ? 'selected' : '' ?>><?= $this->translate('Auto — Redis if spool=Redis, otherwise file') ?></option>
+      <option value="redis" <?= $statsCacheDriver === 'redis' ? 'selected' : '' ?>>Redis</option>
+      <option value="file"  <?= $statsCacheDriver === 'file'  ? 'selected' : '' ?>><?= $this->translate('File') ?></option>
+      <option value="none"  <?= $statsCacheDriver === 'none'  ? 'selected' : '' ?>><?= $this->translate('None — always query live') ?></option>
+    </select>
+    <p class="description">
+      <?= $this->translate('Caches statistics page results to avoid expensive queries on every page load. Redis requires the php-redis extension and a configured') ?> <code>[redis]</code> <?= $this->translate('section.') ?>
+    </p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Cache TTL') ?></label></div>
+    <input type="number" name="stats_cache_ttl" min="10" max="3600" style="width:100px"
+           value="<?= max(10, (int)$this->cfg->get('stats_cache_ttl', 300)) ?>">
+    <span><?= $this->translate('seconds') ?></span>
+    <p class="description"><?= $this->translate('How long cached statistics are kept before the next page load re-queries the database. Default: 300 s (5 min).') ?></p>
+  </div>
+
+  <div class="control-group form-controls">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save') ?></button>
+    <button type="submit" name="save_restart" value="1" class="btn-primary"><?= $this->translate('Save &amp; Restart') ?></button>
+  </div>
+</form>
+</div>

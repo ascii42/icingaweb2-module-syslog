@@ -1,0 +1,191 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<?php
+function mitreTacticCss(string $tactic): string {
+    return 'mitre-tactic-' . strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', trim($tactic, '()')));
+}
+function mitreRelTime(string $ts): string {
+    $diff = time() - strtotime($ts);
+    if ($diff < 60)   return $diff . 's ago';
+    if ($diff < 3600) return floor($diff / 60) . 'm ago';
+    if ($diff < 86400) return floor($diff / 3600) . 'h ago';
+    return floor($diff / 86400) . 'd ago';
+}
+$summary  = $this->summary ?? ['total'=>0,'unacked'=>0,'critical'=>0,'last_24h'=>0];
+$byTactic = $this->byTactic ?? [];
+?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+
+<!-- Summary bar -->
+<div class="incident-summary-bar">
+  <div class="incident-stat">
+    <span class="incident-stat-value"><?= (int)$summary['total'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Total') ?></span>
+  </div>
+  <div class="incident-stat incident-stat-warn">
+    <span class="incident-stat-value"><?= (int)$summary['unacked'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Unacknowledged') ?></span>
+  </div>
+  <div class="incident-stat incident-stat-crit">
+    <span class="incident-stat-value"><?= (int)$summary['critical'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Critical / unacked') ?></span>
+  </div>
+  <div class="incident-stat">
+    <span class="incident-stat-value"><?= (int)$summary['last_24h'] ?></span>
+    <span class="incident-stat-label"><?= $this->translate('Last 24 h') ?></span>
+  </div>
+</div>
+
+<p class="description" style="margin-bottom:16px">
+  <?= $this->translate('Incidents grouped by MITRE ATT&CK tactic and technique. Unclassified incidents belong to rules without MITRE annotations.') ?>
+</p>
+
+<?php if (empty($byTactic)): ?>
+  <p class="nothing-to-display"><?= $this->translate('No incident data. Trigger some correlation rules to see them here.') ?></p>
+<?php else: ?>
+
+<?php
+/* Build tactic totals for the chart */
+$tacticChartLabels = [];
+$tacticChartTotals = [];
+$tacticChartColors = [];
+$tacticColorMap = [
+    'Reconnaissance'       => 'rgba(26,74,107,0.85)',
+    'Initial Access'       => 'rgba(122,50,0,0.85)',
+    'Execution'            => 'rgba(90,74,0,0.85)',
+    'Persistence'          => 'rgba(74,42,0,0.85)',
+    'Privilege Escalation' => 'rgba(106,26,26,0.85)',
+    'Defense Evasion'      => 'rgba(58,10,90,0.85)',
+    'Credential Access'    => 'rgba(122,26,42,0.85)',
+    'Discovery'            => 'rgba(0,90,122,0.85)',
+    'Lateral Movement'     => 'rgba(0,90,74,0.85)',
+    'Collection'           => 'rgba(0,90,42,0.85)',
+    'Command and Control'  => 'rgba(0,42,106,0.85)',
+    'Exfiltration'         => 'rgba(90,26,10,0.85)',
+    'Impact'               => 'rgba(90,10,10,0.85)',
+    '(Unclassified)'       => 'rgba(58,58,58,0.65)',
+];
+foreach ($byTactic as $tactic => $techniques) {
+    $t = 0;
+    foreach ($techniques as $tech) {
+        foreach ($tech['rules'] as $r) $t += (int)$r['incident_count'];
+    }
+    $tacticChartLabels[] = $tactic;
+    $tacticChartTotals[] = $t;
+    $tacticChartColors[] = $tacticColorMap[$tactic] ?? 'rgba(68,170,255,0.65)';
+}
+?>
+<div style="max-width:600px;margin-bottom:20px">
+  <canvas id="mitre-tactic-chart" style="width:100%;height:220px;display:block"></canvas>
+</div>
+<script>
+(function(){
+  var labels = <?= json_encode($tacticChartLabels) ?>;
+  var totals = <?= json_encode($tacticChartTotals) ?>;
+  var colors = <?= json_encode($tacticChartColors) ?>;
+  function renderMitreChart(){
+    new Chart(document.getElementById('mitre-tactic-chart'),{
+      type:'bar',
+      data:{
+        labels:labels,
+        datasets:[{label:'Incidents',data:totals,backgroundColor:colors,borderRadius:3,borderSkipped:false}]
+      },
+      options:{
+        indexAxis:'y',
+        responsive:true, maintainAspectRatio:false,
+        plugins:{
+          legend:{display:false},
+          tooltip:{callbacks:{label:function(ctx){return ' '+ctx.raw+' incident'+(ctx.raw===1?'':'s');}}}
+        },
+        scales:{
+          x:{beginAtZero:true,ticks:{color:'#777',precision:0},grid:{color:'rgba(255,255,255,0.05)'}},
+          y:{ticks:{color:'#ccc',font:{size:11}},grid:{color:'rgba(255,255,255,0.05)'}}
+        }
+      }
+    });
+  }
+  if(typeof Chart!=='undefined'){renderMitreChart();}
+  else{var s=document.createElement('script');s.src=<?= json_encode((string)$this->href('syslog/event/chartjs')) ?>;s.onload=renderMitreChart;document.head.appendChild(s);}
+}());
+</script>
+
+<?php foreach ($byTactic as $tactic => $techniques): ?>
+<?php
+  $tacticTotal  = 0;
+  $tacticUnacked = 0;
+  foreach ($techniques as $tech) {
+      foreach ($tech['rules'] as $r) {
+          $tacticTotal   += (int)$r['incident_count'];
+          $tacticUnacked += (int)$r['unacked'];
+      }
+  }
+  $cssClass = mitreTacticCss($tactic);
+?>
+<div class="mitre-tactic-section">
+  <div class="mitre-tactic-header">
+    <span class="badge <?= $cssClass ?>"><?= $this->escape($tactic) ?></span>
+    <span class="mitre-tactic-counts">
+      <strong><?= $tacticTotal ?></strong> <?= $this->translate('incidents') ?>
+      <?php if ($tacticUnacked > 0): ?>
+        &nbsp;· <span style="color:#e6a817"><strong><?= $tacticUnacked ?></strong> <?= $this->translate('unacked') ?></span>
+      <?php endif ?>
+    </span>
+  </div>
+
+  <?php foreach ($techniques as $techKey => $tech): ?>
+  <div class="mitre-technique">
+    <div class="mitre-technique-label">
+      <?php if ($techKey !== ''): ?>
+        <code class="mitre-tech-id"><?= $this->escape($techKey) ?></code>
+        <span class="mitre-tech-name"><?= $this->escape($tech['technique_name'] ?? '') ?></span>
+      <?php else: ?>
+        <span class="description"><?= $this->translate('(no technique)') ?></span>
+      <?php endif ?>
+    </div>
+    <table class="common-table mitre-rule-table">
+      <thead>
+        <tr>
+          <th><?= $this->translate('Rule') ?></th>
+          <th><?= $this->translate('Incidents') ?></th>
+          <th><?= $this->translate('Unacked') ?></th>
+          <th><?= $this->translate('Last fired') ?></th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+      <?php foreach ($tech['rules'] as $row): ?>
+        <tr>
+          <td><?= $this->escape($row['rule_name']) ?></td>
+          <td><strong><?= (int)$row['incident_count'] ?></strong></td>
+          <td>
+            <?php if ((int)$row['unacked'] > 0): ?>
+              <span style="color:#e6a817"><?= (int)$row['unacked'] ?></span>
+            <?php else: ?>0<?php endif ?>
+          </td>
+          <td class="nowrap">
+            <span class="description" title="<?= $this->escape($row['last_fired']) ?>">
+              <?= mitreRelTime($row['last_fired']) ?>
+            </span>
+          </td>
+          <td class="action-cell nowrap">
+            <a href="<?= $this->href('syslog/incident', ['rule_name' => $row['rule_name']]) ?>">
+              <?= $this->translate('Incidents') ?>
+            </a>
+            <?php if (!empty($row['rule_id'])): ?>
+            |
+            <a href="<?= $this->href('syslog/correlation/edit', ['id' => (int)$row['rule_id']]) ?>">
+              <?= $this->translate('Rule') ?>
+            </a>
+            <?php endif ?>
+          </td>
+        </tr>
+      <?php endforeach ?>
+      </tbody>
+    </table>
+  </div><!-- .mitre-technique -->
+  <?php endforeach ?>
+</div><!-- .mitre-tactic-section -->
+<?php endforeach ?>
+
+<?php endif ?>
+</div>

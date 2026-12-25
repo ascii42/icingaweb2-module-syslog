@@ -1,0 +1,52 @@
+[Unit]
+Description=Redis spool for IcingaWeb2 Syslog Daemon
+Documentation=https://github.com/ascii42/icingaweb2-module-syslog
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/redis-server /etc/redis/icinga-syslog.conf --supervised systemd --daemonize no
+TimeoutStopSec=0
+Restart=always
+
+; Dedicated service user — created by: icingacli syslog setup redis --apply
+User=icinga-syslog-redis
+Group=icinga-syslog-redis
+RuntimeDirectory=icinga-syslog-redis
+RuntimeDirectoryMode=0750
+
+UMask=007
+
+; Filesystem hardening
+CapabilityBoundingSet=
+LimitNOFILE=65535
+LockPersonality=true
+MemoryDenyWriteExecute=true
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+PrivateUsers=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+ProtectSystem=strict
+ReadWritePaths=/var/log/icinga-syslog-redis /var/lib/icinga-syslog-redis
+ReadWriteDirectories=-/etc/redis
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~ @privileged @resources
+NoExecPaths=/
+ExecPaths=/usr/bin/redis-server /usr/lib /lib
+
+[Install]
+WantedBy=multi-user.target

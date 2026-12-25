@@ -1,0 +1,138 @@
+<?php
+/** @var \Icinga\Web\View $this */
+$sevNames = [0=>'emergency',1=>'alert',2=>'critical',3=>'error',4=>'warning',5=>'notice',6=>'info',7=>'debug'];
+$facNames = [0=>'kern',1=>'user',2=>'mail',3=>'daemon',4=>'auth',5=>'syslog',6=>'lpr',7=>'news',
+             8=>'uucp',9=>'cron',10=>'authpriv',11=>'ftp',16=>'local0',17=>'local1',18=>'local2',
+             19=>'local3',20=>'local4',21=>'local5',22=>'local6',23=>'local7'];
+$sevName = $sevNames[(int)$this->message['severity']] ?? 'unknown';
+$facName = $facNames[(int)$this->message['facility']] ?? 'fac'.(int)$this->message['facility'];
+
+$tagClass = function(string $tag): string {
+    if (strpos($tag, 'vendor:')       === 0) return 'tag-vendor';
+    if (strpos($tag, 'device-type:')  === 0) return 'tag-device';
+    if (strpos($tag, 'cisco:')        === 0) return 'tag-cisco';
+    if (strpos($tag, 'if:')           === 0) return 'tag-cisco';
+    if (strpos($tag, 'bgp-peer:')     === 0) return 'tag-cisco';
+    if (strpos($tag, 'vlan:')         === 0) return 'tag-cisco';
+    if (strpos($tag, 'firewall-')     === 0) return 'tag-network';
+    if (strpos($tag, 'fw-')           === 0) return 'tag-network';
+    if (strpos($tag, 'kernel-')       === 0) return 'tag-kernel';
+    if (strpos($tag, 'tls-')          === 0) return 'tag-tls';
+    if (strpos($tag, 'service-')      === 0) return 'tag-system';
+    if ($tag === 'sudo')                     return 'tag-system';
+    if ($tag === 'message-flood')            return 'tag-flood';
+    static $secTags = ['ssh-auth-failure','ssh-brute-force','auth-storm',
+                        'widespread-ssh-scan','fw-drop-storm','fw-config-change'];
+    if (in_array($tag, $secTags, true))      return 'tag-security';
+    return 'tag-default';
+};
+?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<a href="<?= $this->href('syslog/event') ?>">&larr; <?= $this->translate('Back to event list') ?></a>
+
+<table class="name-value-table detail-table">
+  <?php $isDedup = (int)($this->message['event_count'] ?? 1) > 1 && !empty($this->message['last_seen_at']); ?>
+  <tr><th><?= $isDedup ? $this->translate('First Received') : $this->translate('Received') ?></th>
+      <td><?= $this->escape($this->formatTs($this->message['received_at'])) ?></td></tr>
+  <?php if ($isDedup): ?>
+  <tr><th><?= $this->translate('Last Received') ?></th>
+      <td><?= $this->escape($this->formatTs($this->message['last_seen_at'])) ?></td></tr>
+  <tr><th><?= $this->translate('Event Count') ?></th>
+      <td><?= (int)$this->message['event_count'] ?> &times;</td></tr>
+  <?php endif ?>
+  <?php
+    $_epf = !empty($this->message['parsed_fields']) ? json_decode($this->message['parsed_fields'], true) : [];
+    $_epf = is_array($_epf) ? $_epf : [];
+  ?>
+  <tr><th><?= $this->translate('Host') ?></th>
+      <td><?= $this->escape($this->message['host_name'] ?: $this->message['host_address']) ?>
+          <?php if ($this->message['host_name']): ?>
+          <span class="trap-time">(<?= $this->escape($this->message['host_address']) ?>)</span>
+          <?php endif ?>
+      </td></tr>
+  <tr><th><?= $this->translate('Facility') ?></th>
+      <td><?= (int)$this->message['facility'] ?> — <?= $this->escape($facName) ?></td></tr>
+  <tr><th><?= $this->translate('Severity') ?></th>
+      <td><span class="badge severity-<?= $sevName ?>"><?= strtoupper($sevName) ?></span>
+          <span class="trap-time">(<?= (int)$this->message['severity'] ?>)</span></td></tr>
+  <tr><th><?= $this->translate('Program') ?></th>
+      <td><?= $this->escape($this->message['program'] ?? '—') ?>
+          <?php if (!empty($this->message['pid'])): ?>
+          <span class="trap-time">[<?= (int)$this->message['pid'] ?>]</span>
+          <?php endif ?>
+      </td></tr>
+  <?php if (!empty($this->message['msg_id'])): ?>
+  <tr><th><?= $this->translate('Msg-ID') ?></th>
+      <td><?= $this->escape($this->message['msg_id']) ?></td></tr>
+  <?php endif ?>
+  <tr><th><?= $this->translate('Message') ?></th>
+      <td><pre style="white-space:pre-wrap;margin:0;font-family:inherit"><?= nl2br($this->escape($this->message['message'] ?? '—')) ?></pre></td></tr>
+  <?php if (!empty($this->message['tags'])): ?>
+  <tr><th><?= $this->translate('Tags') ?></th>
+      <td>
+        <?php foreach (array_filter(explode(',', $this->message['tags'])) as $_tag): ?>
+        <a href="<?= $this->href('syslog/event', ['q' => $_tag]) ?>">
+          <span class="badge <?= $tagClass($_tag) ?>" style="font-size:.8em;margin-right:3px"><?= $this->escape($_tag) ?></span>
+        </a>
+        <?php endforeach ?>
+      </td></tr>
+  <?php endif ?>
+  <?php if (!empty($_epf)): ?>
+  <tr><th><?= $this->translate('Fields') ?></th>
+      <td>
+        <table style="border-collapse:collapse;font-size:.88em">
+          <?php foreach ($_epf as $_pfK => $_pfV): ?>
+          <tr>
+            <td style="padding:1px 8px 1px 0;color:#7ec8a0;white-space:nowrap"><?= $this->escape($_pfK) ?></td>
+            <td>
+              <a href="<?= $this->href('syslog/event', ['q' => "{$_pfK}:{$_pfV}"]) ?>">
+                <?= $this->escape((string)$_pfV) ?>
+              </a>
+            </td>
+          </tr>
+          <?php endforeach ?>
+        </table>
+      </td></tr>
+  <?php endif ?>
+  <tr><th><?= $this->translate('Acknowledged') ?></th>
+      <td>
+        <?php if ($this->message['acknowledged']): ?>
+          <?= $this->translate('Yes') ?> —
+          <?= $this->escape($this->message['acknowledged_by']) ?>
+          @ <?= $this->escape($this->formatTs($this->message['acknowledged_at'])) ?>
+        <?php else: ?>
+          <?= $this->translate('No') ?>
+        <?php endif ?>
+      </td></tr>
+  <?php if (!empty($this->message['raw_message'])): ?>
+  <tr><th><?= $this->translate('Raw') ?></th>
+      <td><code style="font-size:.85em;word-break:break-all"><?= $this->escape($this->message['raw_message']) ?></code></td></tr>
+  <?php endif ?>
+</table>
+
+<div class="icinga-controls" style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+  <?php if ($this->canAck): ?>
+  <?php $ackVal = $this->message['acknowledged'] ? '0' : '1'; ?>
+  <form method="post"
+        action="<?= $this->href('syslog/event/acknowledge', ['id' => $this->message['id'], 'ack' => $ackVal]) ?>"
+        style="display:inline">
+    <button type="submit" class="btn-primary">
+      <?= $this->message['acknowledged'] ? $this->translate('Unacknowledge') : $this->translate('Acknowledge') ?>
+    </button>
+  </form>
+  <?php endif ?>
+  <?php if ($this->canDelete): ?>
+  <form method="post"
+        action="<?= $this->href('syslog/event/delete', ['id' => $this->message['id']]) ?>"
+        style="display:inline"
+        onsubmit="return confirm('<?= $this->translate('Delete this message?') ?>')">
+    <button type="submit" class="btn-remove"><?= $this->translate('Delete') ?></button>
+  </form>
+  <?php endif ?>
+  <?php if ($this->canManageFilters): ?>
+  <a href="<?= $this->href('syslog/filter/add', ['from_event' => $this->message['id']]) ?>"
+     class="btn-primary"><?= $this->translate('Create Filter') ?></a>
+  <?php endif ?>
+</div>
+</div>

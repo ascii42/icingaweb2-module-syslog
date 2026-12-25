@@ -1,0 +1,129 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+
+<?php
+$sat     = $this->sat;
+$satId   = $this->satelliteId;
+$name    = $this->escape(!empty($sat['display_name']) ? $sat['display_name'] : $satId);
+$global  = $this->globalFeat;
+$sf      = $this->satFeatures; // null = using global, array = per-satellite
+
+// Effective values to show in form fields
+$eff = $sf ?? [
+    'http_input_enabled' => ($global->get('http_input_enabled', '0') === '1'),
+    'http_input_port'    => (int)$global->get('http_input_port', 8514),
+    'tls_tcp_enabled'    => ($global->get('tls_tcp_enabled', '0') === '1'),
+    'tls_cert_file'      => (string)$global->get('tls_cert_file', ''),
+    'tls_key_file'       => (string)$global->get('tls_key_file', ''),
+    'proxy_targets'      => [],
+];
+if ($sf !== null) {
+    // already decoded booleans/arrays from JSON
+} else {
+    // reading from config section returns strings
+}
+?>
+
+<h3 style="margin-top:0">
+  <?= $this->translate('Satellite Features') ?>:
+  <strong><?= $name ?></strong>
+</h3>
+
+<?php if ($sf === null): ?>
+<div style="background:rgba(74,144,217,.1);border:1px solid rgba(74,144,217,.3);border-radius:4px;padding:.6rem 1rem;margin-bottom:1.2rem;font-size:.9em">
+  <?= $this->translate('This satellite currently uses the') ?>
+  <strong><?= $this->translate('global defaults') ?></strong>
+  <?= $this->translate('from the Satellites config page. Saving this form will create satellite-specific overrides.') ?>
+</div>
+<?php else: ?>
+<div style="background:rgba(0,160,80,.1);border:1px solid rgba(0,160,80,.3);border-radius:4px;padding:.6rem 1rem;margin-bottom:1.2rem;font-size:.9em;display:flex;align-items:center;justify-content:space-between">
+  <span><?= $this->translate('Per-satellite configuration is active — global defaults are overridden for this satellite.') ?></span>
+  <form method="post" action="<?= $this->href('syslog/config/satellite-features', ['satellite' => $this->escape($satId)]) ?>" style="margin:0">
+    <button type="submit" name="use_global" value="1" class="link-button"
+            onclick="return confirm('<?= $this->translate('Reset this satellite to global defaults?') ?>')">
+      <?= $this->translate('Reset to global defaults') ?>
+    </button>
+  </form>
+</div>
+<?php endif ?>
+
+<form method="post" action="<?= $this->href('syslog/config/satellite-features', ['satellite' => $this->escape($satId)]) ?>" class="icinga-form icinga-controls">
+
+  <h4 style="margin-top:.5rem"><?= $this->translate('HTTP Input') ?></h4>
+  <p class="description"><?= $this->translate('Allows this satellite to receive syslog from Fluent/FluentBit, Beats/Filebeat, Splunk HEC, GELF, NXLog JSON, and generic JSON POST endpoints.') ?></p>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-http-enabled"><?= $this->translate('Enable HTTP Input') ?></label></div>
+    <?php $httpEnabled = $sf !== null ? (bool)($eff['http_input_enabled'] ?? false) : ($global->get('http_input_enabled','0') === '1') ?>
+    <input type="checkbox" id="cb-http-enabled" name="http_input_enabled" value="1" class="sr-only"
+           <?= $httpEnabled ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-http-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-http-enabled"><?= $this->translate('Start HTTP input server on this satellite') ?></label>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('HTTP Input Port') ?></label></div>
+    <?php $httpPort = $sf !== null ? (int)($eff['http_input_port'] ?? 8514) : (int)$global->get('http_input_port', 8514) ?>
+    <input type="number" name="http_input_port" min="1024" max="65535" style="width:100px"
+           value="<?= $httpPort ?>">
+    <p class="description"><?= $this->translate('Port the satellite HTTP input server listens on (default: 8514).') ?></p>
+  </div>
+
+  <h4><?= $this->translate('TLS TCP Syslog') ?></h4>
+  <p class="description"><?= $this->translate('Wraps the TCP syslog listener in TLS. Certificate and key files must exist on the satellite.') ?></p>
+
+  <div class="control-group">
+    <div class="control-label-group"><label for="cb-tls-enabled"><?= $this->translate('Enable TLS TCP') ?></label></div>
+    <?php $tlsEnabled = $sf !== null ? (bool)($eff['tls_tcp_enabled'] ?? false) : ($global->get('tls_tcp_enabled','0') === '1') ?>
+    <input type="checkbox" id="cb-tls-enabled" name="tls_tcp_enabled" value="1" class="sr-only"
+           <?= $tlsEnabled ? 'checked' : '' ?>>
+    <label class="toggle-switch" for="cb-tls-enabled" aria-hidden="true"><span class="toggle-slider"></span></label>
+    <label for="cb-tls-enabled"><?= $this->translate('Wrap TCP syslog listener in TLS on this satellite') ?></label>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('TLS Certificate File') ?></label></div>
+    <?php $tlsCert = $sf !== null ? (string)($eff['tls_cert_file'] ?? '') : (string)$global->get('tls_cert_file','') ?>
+    <input type="text" name="tls_cert_file" style="width:400px"
+           value="<?= $this->escape($tlsCert) ?>"
+           placeholder="/etc/ssl/certs/syslog-satellite.pem">
+    <p class="description"><?= $this->translate('Absolute path to the TLS certificate on this satellite.') ?></p>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('TLS Key File') ?></label></div>
+    <?php $tlsKey = $sf !== null ? (string)($eff['tls_key_file'] ?? '') : (string)$global->get('tls_key_file','') ?>
+    <input type="text" name="tls_key_file" style="width:400px"
+           value="<?= $this->escape($tlsKey) ?>"
+           placeholder="/etc/ssl/private/syslog-satellite.key">
+    <p class="description"><?= $this->translate('Absolute path to the TLS private key on this satellite.') ?></p>
+  </div>
+
+  <h4><?= $this->translate('Proxy Targets') ?></h4>
+  <p class="description">
+    <?= $this->translate('This satellite forwards a copy of each received message to these endpoints. Supported formats: json, raw_syslog (RFC 5424), cef, leef, splunk_hec.') ?>
+  </p>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Proxy Targets (JSON)') ?></label></div>
+    <div>
+      <?php
+      $ptArr = $sf !== null ? ($eff['proxy_targets'] ?? []) : [];
+      if (!is_array($ptArr)) {
+          $decoded = @json_decode((string)$global->get('proxy_targets','[]'), true);
+          $ptArr = is_array($decoded) ? $decoded : [];
+      }
+      $ptPretty = json_encode($ptArr, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+      ?>
+      <textarea name="proxy_targets" rows="8" style="width:560px;font-family:monospace;font-size:.85em"><?= $this->escape($ptPretty) ?></textarea>
+      <p class="description"><?= $this->translate('JSON array of proxy target objects. Leave as [] for none.') ?></p>
+    </div>
+  </div>
+
+  <div class="control-group form-controls">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save Satellite Features') ?></button>
+    &nbsp;
+    <a href="<?= $this->href('syslog/config/satellite') ?>" class="link-button"><?= $this->translate('Cancel') ?></a>
+  </div>
+
+</form>
+
+</div>

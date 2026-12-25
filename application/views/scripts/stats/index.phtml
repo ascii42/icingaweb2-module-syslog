@@ -1,0 +1,197 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<?php
+$sevNames = [0=>'emergency',1=>'alert',2=>'critical',3=>'error',4=>'warning',5=>'notice',6=>'info',7=>'debug'];
+$sevColors = [
+    0 => '#B71C1C', 1 => '#E53935', 2 => '#FF5722', 3 => '#FF9800',
+    4 => '#FFC107', 5 => '#D4E157', 6 => '#43A047', 7 => '#78909C',
+];
+?>
+<div class="controls">
+  <?= $this->tabs ?>
+</div>
+<div class="content">
+
+<?php $cacheAge = (int)($this->cacheAge ?? 0); $cacheDriver = $this->cacheDriver ?? ''; ?>
+<div style="text-align:right;margin-bottom:.6rem;font-size:.82em;color:#888">
+  <?php if ($cacheAge > 0): ?>
+    <?= $this->translate('Cached') ?>
+    <?php if ($cacheDriver !== ''): ?>(<?= $this->escape($cacheDriver) ?>)<?php endif ?>
+    &mdash;
+    <?= $cacheAge < 60 ? "{$cacheAge}s" : floor($cacheAge/60) . 'm' ?>
+    <?= $this->translate('ago') ?> &mdash;
+  <?php endif ?>
+  <a href="<?= $this->href('syslog/stats', ['refresh' => 1]) ?>"><?= $this->translate('Refresh now') ?></a>
+</div>
+
+<!-- Summary strip -->
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:1rem;margin-bottom:1.5rem">
+  <?php foreach ([
+      [$this->translate('Total Messages'),    $this->total,   '#4a90d9'],
+      [$this->translate('Unacknowledged'),    $this->unacked, '#e74c3c'],
+      [$this->translate('Acknowledged'),      $this->acked,   '#27ae60'],
+      [$this->translate('Deduplicated hits'), $this->deduped, '#8e44ad'],
+  ] as [$label, $val, $col]): ?>
+  <div style="background:var(--low-sat-blue,#2a3450);border-radius:6px;padding:1rem 1.25rem;border-top:3px solid <?= $col ?>">
+    <div style="font-size:1.9em;font-weight:bold;color:<?= $col ?>"><?= number_format((int)$val) ?></div>
+    <div style="color:#aaa;font-size:.85em;margin-top:.2rem"><?= $label ?></div>
+  </div>
+  <?php endforeach ?>
+</div>
+
+<!-- Messages per day (30 days) -->
+<h3 style="margin-top:0"><?= $this->translate('Messages per Day (last 30 days)') ?></h3>
+<div style="position:relative;height:150px;margin-bottom:1.5rem">
+  <canvas id="chart-daily"></canvas>
+</div>
+
+<!-- Messages per hour (24 h) -->
+<h3><?= $this->translate('Messages per Hour (last 24 hours)') ?></h3>
+<div style="position:relative;height:150px;margin-bottom:1.5rem">
+  <canvas id="chart-hourly"></canvas>
+</div>
+
+<!-- Severity doughnut + top unacked senders -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:2rem;margin-bottom:1.5rem">
+  <div>
+    <h3 style="margin-top:0"><?= $this->translate('Messages by Severity') ?></h3>
+    <div style="position:relative;height:200px">
+      <canvas id="chart-sev"></canvas>
+    </div>
+  </div>
+  <div>
+    <h3 style="margin-top:0"><?= $this->translate('Top Unacknowledged Hosts') ?></h3>
+    <div style="position:relative;height:200px">
+      <canvas id="chart-unacked-hosts"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- Top hosts / top programs tables -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:2rem">
+<div>
+<h3 style="margin-top:0"><?= $this->translate('Top 10 Message Sources') ?></h3>
+<?php if (empty($this->topHosts)): ?>
+<p class="nothing-to-display"><?= $this->translate('No data yet.') ?></p>
+<?php else: ?>
+<table class="common-table" style="width:100%">
+  <thead><tr><th>#</th><th><?= $this->translate('Host') ?></th><th style="text-align:right"><?= $this->translate('Messages') ?></th></tr></thead>
+  <tbody>
+  <?php $rank = 1; foreach ($this->topHosts as $row): ?>
+  <tr>
+    <td style="color:#aaa;width:1.5em"><?= $rank++ ?></td>
+    <td>
+      <a href="<?= $this->href('syslog/event', ['host_address' => $row['ip']]) ?>">
+        <?= $this->escape($row['host']) ?>
+      </a>
+      <?php if ($row['host'] !== $row['ip']): ?>
+      <br><small class="description"><?= $this->escape($row['ip']) ?></small>
+      <?php endif ?>
+    </td>
+    <td style="text-align:right;font-weight:bold"><?= number_format($row['cnt']) ?></td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>
+
+<div>
+<h3 style="margin-top:0"><?= $this->translate('Top 10 Programs') ?></h3>
+<?php if (empty($this->topPrograms)): ?>
+<p class="nothing-to-display"><?= $this->translate('No data yet.') ?></p>
+<?php else: ?>
+<table class="common-table" style="width:100%">
+  <thead><tr><th>#</th><th><?= $this->translate('Program') ?></th><th style="text-align:right"><?= $this->translate('Count') ?></th></tr></thead>
+  <tbody>
+  <?php $rank = 1; foreach ($this->topPrograms as $row): ?>
+  <tr>
+    <td style="color:#aaa;width:1.5em"><?= $rank++ ?></td>
+    <td>
+      <a href="<?= $this->href('syslog/event', ['program' => $row['program']]) ?>">
+        <?= $this->escape($row['program']) ?>
+      </a>
+    </td>
+    <td style="text-align:right;font-weight:bold"><?= number_format($row['cnt']) ?></td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>
+</div>
+
+<script>
+(function() {
+  var dailyData     = <?= json_encode($this->dailyData) ?>;
+  var hourlyData    = <?= json_encode($this->timeData) ?>;
+  var sevData       = <?= json_encode($this->sevData) ?>;
+  var unackedData   = <?= json_encode($this->topUnackedHosts) ?>;
+  var sevNames      = <?= json_encode($sevNames) ?>;
+  var sevColors     = <?= json_encode($sevColors) ?>;
+
+  var gridColor = '#1e2a35';
+  var tickColor = '#777';
+
+  function barOpts(labels, data, color) {
+    return {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ data: data, backgroundColor: color, borderRadius: 2, borderSkipped: false }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: tickColor, maxRotation: 45, font: { size: 10 } }, grid: { color: gridColor } },
+          y: { beginAtZero: true, ticks: { color: tickColor, precision: 0 }, grid: { color: gridColor } }
+        }
+      }
+    };
+  }
+
+  function renderCharts() {
+    new Chart(document.getElementById('chart-daily'),
+      barOpts(dailyData.map(function(r){return r.bucket;}),
+              dailyData.map(function(r){return r.cnt;}), '#4a90d9'));
+
+    new Chart(document.getElementById('chart-hourly'),
+      barOpts(hourlyData.map(function(r){return r.bucket;}),
+              hourlyData.map(function(r){return r.cnt;}), '#27ae60'));
+
+    new Chart(document.getElementById('chart-sev'), {
+      type: 'doughnut',
+      data: {
+        labels: sevData.map(function(r){ return sevNames[r.severity] || ('sev'+r.severity); }),
+        datasets: [{
+          data:            sevData.map(function(r){return r.cnt;}),
+          backgroundColor: sevData.map(function(r){return sevColors[r.severity] || '#888';})
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'right', labels: { color: '#bbb', boxWidth: 12, font: { size: 11 } } }
+        }
+      }
+    });
+
+    new Chart(document.getElementById('chart-unacked-hosts'),
+      barOpts(unackedData.map(function(r){return r.host;}),
+              unackedData.map(function(r){return r.cnt;}), '#e74c3c'));
+  }
+
+  if (typeof Chart !== 'undefined') {
+    renderCharts();
+  } else {
+    var s = document.createElement('script');
+    s.src = <?= json_encode((string)$this->href('syslog/event/chartjs')) ?>;
+    s.onload = renderCharts;
+    document.head.appendChild(s);
+  }
+}());
+</script>
+
+</div>

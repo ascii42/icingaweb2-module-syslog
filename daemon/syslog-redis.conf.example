@@ -1,0 +1,64 @@
+# syslog-redis.conf.example
+# ============================================================
+# Dedicated Redis instance for IcingaWeb2 Syslog Daemon spooling.
+#
+# Port 6382 avoids conflicts with:
+#   default Redis        6379
+#   IcingaDB Redis       6380
+#   SNMP Traps Redis     6381
+#
+# Automated setup (recommended):
+#   icingacli syslog setup redis --apply
+#
+# This creates the user icinga-syslog-redis, writes this config to
+# /etc/redis/icinga-syslog.conf, installs icinga-syslog-redis.service,
+# and enables + starts the service.
+#
+# Manual activation in config.ini:
+#   [spool]
+#   type = redis
+#
+#   [redis]
+#   host     = 127.0.0.1
+#   port     = 6382
+#   password =
+#   list_key = syslog:incoming
+#   db       = 1
+# ============================================================
+
+# --- TCP ---
+bind 127.0.0.1
+port 6382
+protected-mode yes
+tcp-backlog 511
+timeout 0
+tcp-keepalive 300
+
+# --- General ---
+daemonize no
+supervised systemd
+loglevel notice
+logfile /var/log/icinga-syslog-redis/redis.log
+
+# --- Working directory for persistence files (none used, but dir must be writable) ---
+dir /var/lib/icinga-syslog-redis
+
+# --- Locale (required for Redis 8.x to avoid locale init failure) ---
+locale-collate "C"
+
+# --- Memory ---
+# The spool queue is transient — 256 MB is generous for all but the busiest environments.
+maxmemory 256mb
+# allkeys-lru ensures oldest entries are dropped if memory fills (spool overflow protection).
+maxmemory-policy allkeys-lru
+maxmemory-samples 5
+
+# --- Persistence: none needed for a pure spool queue ---
+# Messages not yet written to the database will be lost on Redis restart.
+# Use file spool as fallback if loss-free buffering is required.
+save ""
+appendonly no
+
+# --- Security ---
+# Uncomment and set a strong password if the bind address is not 127.0.0.1.
+# requirepass changeme

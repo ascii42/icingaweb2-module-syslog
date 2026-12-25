@@ -1,0 +1,79 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls">
+  <?= $this->tabs ?>
+</div>
+<div class="content">
+<?php if (!empty($this->schemaStatus)): ?>
+<?php $found = count($this->schemaStatus['found']); $total = count($this->schemaStatus['expected']); ?>
+<div class="<?= ($found === $total) ? 'state-ok' : 'state-critical' ?>" style="padding:6px 0 10px">
+  <?php if ($found === $total): ?>
+    <strong><?= $this->translate('Schema OK') ?></strong> — <?= $found ?>/<?= $total ?> <?= $this->translate('tables present') ?>
+  <?php else: ?>
+    <?= $found ?>/<?= $total ?> <?= $this->translate('tables present') ?> —
+    <?= $this->translate('click "Save &amp; Initialize Schema" to create missing tables') ?>
+  <?php endif ?>
+</div>
+<?php endif ?>
+
+<form method="post" action="<?= $this->href('syslog/config/database') ?>" class="icinga-form icinga-controls">
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Database Type') ?></label></div>
+    <select name="type">
+      <option value="mysql" <?= ($this->cfg->get('type','mysql') === 'mysql') ? 'selected' : '' ?>>MySQL / MariaDB</option>
+      <option value="pgsql" <?= ($this->cfg->get('type','mysql') === 'pgsql') ? 'selected' : '' ?>>PostgreSQL</option>
+    </select>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Host') ?></label></div>
+    <input type="text" name="host"
+           value="<?= $this->escape($this->cfg->get('host','localhost')) ?>"
+           placeholder="localhost">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Port') ?></label></div>
+    <input type="number" name="port" min="1" max="65535" style="width:100px"
+           value="<?= (int)$this->cfg->get('port',3306) ?>">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Database Name') ?></label></div>
+    <input type="text" name="dbname"
+           value="<?= $this->escape($this->cfg->get('dbname','')) ?>"
+           placeholder="icingasyslog">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Username') ?></label></div>
+    <input type="text" name="username"
+           value="<?= $this->escape($this->cfg->get('username','')) ?>"
+           autocomplete="off">
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"><label><?= $this->translate('Password') ?></label></div>
+    <input type="password" name="password"
+           value="<?= $this->escape($this->cfg->get('password','')) ?>"
+           autocomplete="new-password">
+    <p class="description"><?= $this->translate('Stored in /etc/icingaweb2/modules/syslog/config.ini') ?></p>
+  </div>
+  <div class="control-group form-controls">
+    <div class="control-label-group"></div>
+    <button type="submit" class="btn-primary"><?= $this->translate('Save') ?></button>
+    <button type="submit" name="test_connection" value="1" class="btn-primary"><?= $this->translate('Save &amp; Test Connection') ?></button>
+    <button type="submit" name="init_schema" value="1" class="btn-primary"><?= $this->translate('Save &amp; Initialize Schema') ?></button>
+  </div>
+  <div class="control-group">
+    <div class="control-label-group"></div>
+    <p class="description"><?= $this->translate('"Initialize Schema" uses CREATE TABLE IF NOT EXISTS — safe to run multiple times.') ?></p>
+  </div>
+</form>
+<script>
+(function () {
+    var typeEl = document.querySelector('select[name="type"]');
+    var portEl = document.querySelector('input[name="port"]');
+    if (!typeEl || !portEl) return;
+    typeEl.addEventListener('change', function () {
+        var p = parseInt(portEl.value, 10);
+        if (this.value === 'pgsql' && p === 3306) portEl.value = '5432';
+        if (this.value === 'mysql' && p === 5432) portEl.value = '3306';
+    });
+}());
+</script>
+</div>

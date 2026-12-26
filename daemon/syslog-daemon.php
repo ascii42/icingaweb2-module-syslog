@@ -551,20 +551,21 @@ class SyslogWriter
         int   $incAutoAckHours,
         array $sevRetention = []   // [sev => seconds, ...] per-severity overrides
     ): void {
+        $softDel = "acknowledged=1, acknowledged_by='housekeeping', acknowledged_at=UTC_TIMESTAMP(), delete_pending=1";
         try {
             // --- Messages: per-severity retention (runs first, most specific) ---
-            // Sort by ascending retention (delete shortest-lived data first)
+            // Soft-delete so close_acked_notif_events() can push closes before hard-delete.
             asort($sevRetention);
             foreach ($sevRetention as $sev => $seconds) {
                 if ($seconds <= 0) continue;
                 $cutoff = gmdate('Y-m-d H:i:s', time() - $seconds);
                 $n = $this->pdo->prepare(
-                    'DELETE FROM syslog_message WHERE severity = ? AND received_at < ?'
+                    "UPDATE syslog_message SET {$softDel} WHERE severity = ? AND received_at < ? AND delete_pending = 0"
                 );
                 $n->execute([$sev, $cutoff]);
                 $cnt = $n->rowCount();
-                $label = gmdate('H\hi', $seconds) === '00h00' ? round($seconds/86400).'d' : round($seconds/3600).'h';
-                if ($cnt > 0) daemon_log('INFO', "Housekeeping: deleted {$cnt} sev={$sev} messages (>{$label})");
+                $label = $seconds >= 86400 ? round($seconds/86400).'d' : round($seconds/3600).'h';
+                if ($cnt > 0) daemon_log('INFO', "Housekeeping: soft-deleted {$cnt} sev={$sev} messages (>{$label})");
             }
 
             // --- Messages: global rules ---
@@ -580,17 +581,21 @@ class SyslogWriter
             }
             if ($retentionAckedDays > 0) {
                 $cutoff = gmdate('Y-m-d H:i:s', strtotime("-{$retentionAckedDays} days"));
-                $n = $this->pdo->prepare('DELETE FROM syslog_message WHERE acknowledged = 1 AND received_at < ?');
+                $n = $this->pdo->prepare(
+                    "UPDATE syslog_message SET {$softDel} WHERE acknowledged = 1 AND received_at < ? AND delete_pending = 0"
+                );
                 $n->execute([$cutoff]);
                 $cnt = $n->rowCount();
-                if ($cnt > 0) daemon_log('INFO', "Housekeeping: deleted {$cnt} acknowledged messages (>{$retentionAckedDays}d)");
+                if ($cnt > 0) daemon_log('INFO', "Housekeeping: soft-deleted {$cnt} acknowledged messages (>{$retentionAckedDays}d)");
             }
             if ($retentionDays > 0) {
                 $cutoff = gmdate('Y-m-d H:i:s', strtotime("-{$retentionDays} days"));
-                $n = $this->pdo->prepare('DELETE FROM syslog_message WHERE received_at < ?');
+                $n = $this->pdo->prepare(
+                    "UPDATE syslog_message SET {$softDel} WHERE received_at < ? AND delete_pending = 0"
+                );
                 $n->execute([$cutoff]);
                 $cnt = $n->rowCount();
-                if ($cnt > 0) daemon_log('INFO', "Housekeeping: deleted {$cnt} old messages (>{$retentionDays}d)");
+                if ($cnt > 0) daemon_log('INFO', "Housekeeping: soft-deleted {$cnt} old messages (>{$retentionDays}d)");
             }
 
             // --- Incidents ---
@@ -606,17 +611,21 @@ class SyslogWriter
             }
             if ($incRetentionAckedDays > 0) {
                 $cutoff = gmdate('Y-m-d H:i:s', strtotime("-{$incRetentionAckedDays} days"));
-                $n = $this->pdo->prepare('DELETE FROM syslog_correlation_event WHERE acknowledged = 1 AND fired_at < ?');
+                $n = $this->pdo->prepare(
+                    "UPDATE syslog_correlation_event SET {$softDel} WHERE acknowledged = 1 AND fired_at < ? AND delete_pending = 0"
+                );
                 $n->execute([$cutoff]);
                 $cnt = $n->rowCount();
-                if ($cnt > 0) daemon_log('INFO', "Housekeeping: deleted {$cnt} acknowledged incidents (>{$incRetentionAckedDays}d)");
+                if ($cnt > 0) daemon_log('INFO', "Housekeeping: soft-deleted {$cnt} acknowledged incidents (>{$incRetentionAckedDays}d)");
             }
             if ($incRetentionDays > 0) {
                 $cutoff = gmdate('Y-m-d H:i:s', strtotime("-{$incRetentionDays} days"));
-                $n = $this->pdo->prepare('DELETE FROM syslog_correlation_event WHERE fired_at < ?');
+                $n = $this->pdo->prepare(
+                    "UPDATE syslog_correlation_event SET {$softDel} WHERE fired_at < ? AND delete_pending = 0"
+                );
                 $n->execute([$cutoff]);
                 $cnt = $n->rowCount();
-                if ($cnt > 0) daemon_log('INFO', "Housekeeping: deleted {$cnt} old incidents (>{$incRetentionDays}d)");
+                if ($cnt > 0) daemon_log('INFO', "Housekeeping: soft-deleted {$cnt} old incidents (>{$incRetentionDays}d)");
             }
         } catch (\Throwable $e) {
             daemon_log('ERROR', 'Housekeeping failed: ' . $e->getMessage());
@@ -959,9 +968,84 @@ class CorrelationEngine
             $cnt = $n->rowCount();
             if ($cnt > 0) {
                 daemon_log('INFO', "Auto-resolved {$cnt} incident(s) for rule \"{$rule['name']}\" (host={$sourceHost})");
+                if (!empty($rule['notif_enabled'])) {
+                    $incidentApi = ($this->notifIncidentApi !== null && $this->notifIncidentApi->isEnabled())
+                        ? $this->notifIncidentApi
+                        : $this->notifApi;
+                    if ($incidentApi !== null && $incidentApi->isEnabled()) {
+                        $incidentApi->pushCorrelationClose([
+                            'rule_id'         => $rule['id'],
+                            'rule_name'       => $rule['name'],
+                            'source_host'     => $sourceHost ?? '',
+                            'corr_type'       => $rule['corr_type'] ?? '',
+                            'acknowledged_by' => 'auto-resolve',
+                        ]);
+                    }
+                }
             }
         } catch (\Throwable $e) {
             daemon_log('WARNING', 'Resolve incidents failed: ' . $e->getMessage());
+        }
+        if (($rule['corr_type'] ?? '') === 'coherent') {
+            $this->resolveMessages($rule, $msg);
+        }
+    }
+
+    private function resolveMessages(array $rule, array $msg): void
+    {
+        $sourceHost = $msg['host_address'] ?? null;
+        if (!$sourceHost) return;
+        $conds = is_string($rule['conditions'])
+            ? (json_decode($rule['conditions'], true) ?? [])
+            : (array)$rule['conditions'];
+        if (empty($conds)) return;
+        try {
+            $st = $this->pdo->prepare(
+                'SELECT MIN(fired_at) FROM syslog_correlation_event
+                 WHERE rule_id = ? AND source_host = ? AND acknowledged = 0'
+            );
+            $st->execute([(int)$rule['id'], $sourceHost]);
+            $minFired = $st->fetchColumn();
+            $lookback = $minFired ?: gmdate('Y-m-d H:i:s', time() - max(60, (int)$rule['window_seconds']) * 10);
+
+            $st = $this->pdo->prepare(
+                'SELECT id, host_address, host_name, program, severity, message, facility
+                   FROM syslog_message
+                  WHERE host_address = ? AND acknowledged = 0 AND received_at >= ?
+                  LIMIT 500'
+            );
+            $st->execute([$sourceHost, $lookback]);
+            $rows = $st->fetchAll(\PDO::FETCH_ASSOC);
+
+            $matchIds = [];
+            foreach ($rows as $row) {
+                $fakeMsg = [
+                    'host_address' => $row['host_address'],
+                    'host_name'    => $row['host_name'],
+                    'program'      => $row['program'],
+                    'severity'     => (int)$row['severity'],
+                    'message'      => $row['message'],
+                    'facility'     => (int)$row['facility'],
+                ];
+                if (match_condition_groups($conds, $fakeMsg)) {
+                    $matchIds[] = (int)$row['id'];
+                }
+            }
+            if (empty($matchIds)) return;
+
+            $placeholders = implode(',', array_fill(0, count($matchIds), '?'));
+            $this->pdo->prepare(
+                "UPDATE syslog_message
+                 SET acknowledged=1, acknowledged_by='auto-resolve', acknowledged_at=UTC_TIMESTAMP()
+                 WHERE id IN ({$placeholders})"
+            )->execute($matchIds);
+
+            daemon_log('INFO', sprintf(
+                'Coherent: auto-acknowledged %d message(s) for rule "%s" (host=%s)',
+                count($matchIds), $rule['name'], $sourceHost
+            ));
+        } catch (\Throwable $e) {
+            daemon_log('WARNING', 'Coherent message resolve failed: ' . $e->getMessage());
         }
     }
 
@@ -996,17 +1080,21 @@ class CorrelationEngine
         } else {
             $cdKey = $msg['host_address'] ?? 'unknown';
             if (isset($this->cooldowns[$ruleId][$cdKey]) && $nowInt < $this->cooldowns[$ruleId][$cdKey]) return;
-            if (!isset($this->windows[$ruleId][$cdKey])) $this->windows[$ruleId][$cdKey] = [];
-            $this->windows[$ruleId][$cdKey][] = $now;
-            $cutoff = $now - $window;
-            $this->windows[$ruleId][$cdKey] = array_values(array_filter(
-                $this->windows[$ruleId][$cdKey],
-                fn($ts) => $ts >= $cutoff
-            ));
-            $count = count($this->windows[$ruleId][$cdKey]);
+            if ($type === 'coherent') {
+                $count = 1; // fires on first match; threshold/window don't apply
+            } else {
+                if (!isset($this->windows[$ruleId][$cdKey])) $this->windows[$ruleId][$cdKey] = [];
+                $this->windows[$ruleId][$cdKey][] = $now;
+                $cutoff = $now - $window;
+                $this->windows[$ruleId][$cdKey] = array_values(array_filter(
+                    $this->windows[$ruleId][$cdKey],
+                    fn($ts) => $ts >= $cutoff
+                ));
+                $count = count($this->windows[$ruleId][$cdKey]);
+            }
         }
 
-        if ($count < $thresh) return;
+        if ($type !== 'coherent' && $count < $thresh) return;
 
         $hostCount = ($type === 'multi_host') ? count($this->windows[$ruleId]) : 1;
         $keyLabel  = ($type === 'multi_host')
@@ -1017,7 +1105,7 @@ class CorrelationEngine
         // Reset window and set cooldown
         if ($type === 'multi_host') {
             $this->windows[$ruleId] = [];
-        } else {
+        } elseif ($type !== 'coherent') {
             $this->windows[$ruleId][$cdKey] = [];
         }
         $cd = (int)$rule['cooldown_seconds'];
@@ -1173,6 +1261,23 @@ class IcingaNotificationsApi
             }
             if (!$hit) continue;
 
+            if (!empty($rule['conditions'])) {
+                $rConds = is_string($rule['conditions'])
+                    ? (json_decode($rule['conditions'], true) ?? [])
+                    : (array)$rule['conditions'];
+                if (!empty($rConds)) {
+                    $fakeMsg = [
+                        'host_address' => $m['host_address'] ?? '',
+                        'host_name'    => $m['host_name']    ?? '',
+                        'program'      => $m['program']      ?? '',
+                        'severity'     => is_int($m['severity'] ?? 6) ? (int)($m['severity'] ?? 6) : 6,
+                        'message'      => $m['message']      ?? '',
+                        'facility'     => is_int($m['facility'] ?? 1) ? (int)($m['facility'] ?? 1) : 1,
+                    ];
+                    if (!match_condition_groups($rConds, $fakeMsg)) continue;
+                }
+            }
+
             $counts[$sev] = ($counts[$sev] ?? 0) + 1;
             $matched[]    = $m;
         }
@@ -1317,6 +1422,7 @@ class IcingaNotificationsApi
         $hostDisplay = ($hname !== '' && $hname !== $host)
             ? "{$hname} ({$host})" : ($hname ?: $host);
 
+        $ackedBy = $msg['acknowledged_by'] ?? '';
         $tags = [
             'event_type'     => 'message',
             'syslog_rule_id' => (string)$ruleId,
@@ -1325,13 +1431,14 @@ class IcingaNotificationsApi
             'program'        => $program,
             'facility'       => $facName,
             'severity'       => 'ok',
+            'close_reason'   => self::closeReason($ackedBy),
         ];
         $event = [
             'name'      => "Syslog: {$ruleName} {$hostDisplay}",
             'tags'      => $tags,
             'relations' => $tags,
             'severity'  => 'ok',
-            'summary'   => 'OK acknowledged by ' . ($msg['acknowledged_by'] ?? 'user'),
+            'summary'   => self::closeLabel($ackedBy),
             'incident'  => true,
             'close'     => true,
         ];
@@ -1339,6 +1446,26 @@ class IcingaNotificationsApi
         $json = json_encode($event, JSON_UNESCAPED_UNICODE);
         $code = $this->isUnixSocket ? $this->postViaSocket($json) : $this->postViaTcp($json);
         return $code === 204;
+    }
+
+    private static function closeReason(string $ackedBy): string
+    {
+        return match ($ackedBy) {
+            'housekeeping' => 'housekeeping',
+            'deleted'      => 'deleted',
+            'auto-resolve' => 'auto_resolve',
+            default        => 'ack',
+        };
+    }
+
+    private static function closeLabel(string $ackedBy): string
+    {
+        return match ($ackedBy) {
+            'housekeeping' => 'OK: Closed by retention housekeeping',
+            'deleted'      => 'OK: Deleted by user',
+            'auto-resolve' => 'OK: Auto-resolved by rule',
+            default        => 'OK: Acknowledged by ' . ($ackedBy !== '' ? $ackedBy : 'user'),
+        };
     }
 
     /**
@@ -1412,13 +1539,14 @@ class IcingaNotificationsApi
             'host_name'               => $sourceHost,
             'severity'                => 'ok',
             'corr_type'               => $corrType,
+            'close_reason'            => self::closeReason($ackedBy),
         ];
         $payload = [
             'name'      => $incName,
             'tags'      => $closeTags,
             'relations' => $closeTags,
             'severity'  => 'ok',
-            'summary'   => 'OK acknowledged by ' . $ackedBy,
+            'summary'   => self::closeLabel($ackedBy),
             'incident'  => true,
             'close'     => true,
         ];
@@ -1510,71 +1638,84 @@ function push_all_notif_rules(\PDO $pdo, IcingaNotificationsApi $api): void
  */
 function close_acked_notif_events(\PDO $pdo, array $rules, IcingaNotificationsApi $api, string &$lastAckTs): void
 {
-    if (!$api->isEnabled() || empty($rules)) return;
+    if (!$api->isEnabled()) return;
 
-    try {
-        $stmt = $pdo->prepare(
-            'SELECT host_address, host_name, facility, severity, program, message, acknowledged_by
-               FROM syslog_message
-              WHERE acknowledged = 1 AND acknowledged_at > ?
-              LIMIT 200'
-        );
-        $stmt->execute([$lastAckTs]);
-        $msgs = $stmt->fetchAll(\PDO::FETCH_ASSOC);
-    } catch (\Throwable $e) {
-        daemon_log('WARNING', 'notifications: ack-close query failed: ' . $e->getMessage());
-        return;
-    }
-
-    if (empty($msgs)) return;
-
-    $lastAckTs = date('Y-m-d H:i:s');
+    // Snapshot the cutoff timestamp ONCE so both queries use the same window.
+    $since     = $lastAckTs;
+    $nowTs     = date('Y-m-d H:i:s');
+    $msgCount  = 0;
+    $corrCount = 0;
 
     static $sevOrder = [
         'emergency' => 0, 'alert' => 1, 'critical' => 2, 'error' => 3,
         'warning'   => 4, 'notice' => 5, 'info'    => 6, 'debug' => 7,
     ];
 
-    foreach ($msgs as $msg) {
-        $msgSevInt  = max(0, min(7, (int)($msg['severity'] ?? 6)));
-        $msgHost    = $msg['host_address'] ?? '';
-        $msgName    = $msg['host_name']    ?? '';
-        $msgProgram = $msg['program']      ?? '';
+    // --- Per-message close events for monitor rules ---
+    if (!empty($rules)) {
+        try {
+            $stmt = $pdo->prepare(
+                'SELECT host_address, host_name, facility, severity, program, message, acknowledged_by
+                   FROM syslog_message
+                  WHERE acknowledged = 1 AND acknowledged_at > ?
+                  LIMIT 500'
+            );
+            $stmt->execute([$since]);
+            $msgs = $stmt->fetchAll(\PDO::FETCH_ASSOC);
+        } catch (\Throwable $e) {
+            daemon_log('WARNING', 'notifications: ack-close query failed: ' . $e->getMessage());
+            $msgs = [];
+        }
 
-        foreach ($rules as $rule) {
-            $minSev    = $rule['min_severity'] ?? 'warning';
-            $minSevIdx = $sevOrder[$minSev]    ?? 4;
-            if ($msgSevInt > $minSevIdx) continue;
+        foreach ($msgs as $msg) {
+            $msgSevInt  = max(0, min(7, (int)($msg['severity'] ?? 6)));
+            $msgHost    = $msg['host_address'] ?? '';
+            $msgName    = $msg['host_name']    ?? '';
+            $msgProgram = $msg['program']      ?? '';
 
-            $progFilter = $rule['program_filter'] ?: null;
-            if ($progFilter !== null && $msgProgram !== $progFilter) continue;
+            foreach ($rules as $rule) {
+                $minSev    = $rule['min_severity'] ?? 'warning';
+                $minSevIdx = $sevOrder[$minSev]    ?? 4;
+                if ($msgSevInt > $minSevIdx) continue;
 
-            $patterns = is_string($rule['host_patterns'])
-                ? (json_decode($rule['host_patterns'], true) ?? [])
-                : (array)$rule['host_patterns'];
+                $progFilter = $rule['program_filter'] ?: null;
+                if ($progFilter !== null && $msgProgram !== $progFilter) continue;
 
-            $hit = empty($patterns); // no pattern restriction = match all
-            foreach ($patterns as $p) {
-                if (host_matches_pattern($msgHost, $p)
-                    || ($msgName !== '' && host_matches_pattern($msgName, $p))) {
-                    $hit = true; break;
+                $patterns = is_string($rule['host_patterns'])
+                    ? (json_decode($rule['host_patterns'], true) ?? [])
+                    : (array)$rule['host_patterns'];
+                $hit = empty($patterns);
+                foreach ($patterns as $p) {
+                    if (host_matches_pattern($msgHost, $p)
+                        || ($msgName !== '' && host_matches_pattern($msgName, $p))) {
+                        $hit = true; break;
+                    }
                 }
-            }
-            if (!$hit) continue;
+                if (!$hit) continue;
 
-            $api->pushMsgClose($msg, (int)$rule['id'], $rule['name']);
+                // Conditions check (same as notif_check_msg)
+                if (!empty($rule['conditions'])) {
+                    $conds = is_string($rule['conditions'])
+                        ? (json_decode($rule['conditions'], true) ?? [])
+                        : (array)$rule['conditions'];
+                    if (!empty($conds) && !match_condition_groups($conds, $msg)) continue;
+                }
+
+                $api->pushMsgClose($msg, (int)$rule['id'], $rule['name']);
+                $msgCount++;
+            }
         }
     }
 
-    // Also close correlation incidents that were recently acknowledged or deleted
+    // --- Correlation incident close events (uses same $since snapshot) ---
     try {
         $cstmt = $pdo->prepare(
             'SELECT id, rule_id, rule_name, source_host, corr_type, acknowledged_by
                FROM syslog_correlation_event
               WHERE acknowledged = 1 AND acknowledged_at > ?
-              LIMIT 200'
+              LIMIT 500'
         );
-        $cstmt->execute([$lastAckTs]);
+        $cstmt->execute([$since]);
         $corrEvents = $cstmt->fetchAll(\PDO::FETCH_ASSOC);
     } catch (\Throwable $e) {
         daemon_log('WARNING', 'notifications: correlation ack-close query failed: ' . $e->getMessage());
@@ -1583,26 +1724,30 @@ function close_acked_notif_events(\PDO $pdo, array $rules, IcingaNotificationsAp
 
     foreach ($corrEvents as $ce) {
         $api->pushCorrelationClose($ce);
+        $corrCount++;
     }
 
-    // Hard-delete soft-deleted rows that are old enough (notification already closed)
+    // Update watermark only after both queries ran against the same snapshot.
+    if ($msgCount > 0 || $corrCount > 0) {
+        $lastAckTs = $nowTs;
+        daemon_log('DEBUG', "notifications: closed {$msgCount} message event(s), {$corrCount} incident(s)");
+        // Re-push aggregate monitor rules so their state reflects the new acks.
+        push_all_notif_rules($pdo, $api);
+    }
+
+    // Hard-delete soft-deleted rows a cycle after the close events have been pushed.
     try {
         $pdo->exec(
             "DELETE FROM syslog_message WHERE delete_pending = 1"
-            . " AND acknowledged_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 SECOND)"
+            . " AND acknowledged_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 SECOND)"
         );
         $pdo->exec(
             "DELETE FROM syslog_correlation_event WHERE delete_pending = 1"
-            . " AND acknowledged_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 20 SECOND)"
+            . " AND acknowledged_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 SECOND)"
         );
     } catch (\Throwable $e) {
         daemon_log('WARNING', 'notifications: hard-delete of pending rows failed: ' . $e->getMessage());
     }
-
-    // Also re-push aggregate monitor rules so their incidents close if appropriate
-    push_all_notif_rules($pdo, $api);
-
-    daemon_log('DEBUG', 'notifications: closed incidents for ' . count($msgs) . ' message(s), ' . count($corrEvents) . ' correlation event(s)');
 }
 
 // -------------------------------------------------------------------------
@@ -1660,7 +1805,7 @@ function load_notif_rules(\PDO $pdo): array
 {
     try {
         return $pdo->query(
-            'SELECT id, name, host_patterns, program_filter, min_severity
+            'SELECT id, name, host_patterns, program_filter, min_severity, conditions
                FROM syslog_monitor WHERE enabled = 1 AND notif_enabled = 1'
         )->fetchAll(\PDO::FETCH_ASSOC);
     } catch (\Throwable $e) {
@@ -1704,6 +1849,13 @@ function notif_check_msg(array $msg, array $rules, IcingaNotificationsApi $api):
             }
         }
         if (!$hit) continue;
+
+        if (!empty($rule['conditions'])) {
+            $conds = is_string($rule['conditions'])
+                ? (json_decode($rule['conditions'], true) ?? [])
+                : (array)$rule['conditions'];
+            if (!empty($conds) && !match_condition_groups($conds, $msg)) continue;
+        }
 
         $api->pushMsgEvent($msg, (int)$rule['id'], $rule['name']);
     }

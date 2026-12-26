@@ -65,6 +65,20 @@ class MonitorController extends Controller
                 return;
             }
 
+            $condGroups = [];
+            foreach ((array)($post['cond_field'] ?? []) as $gIdx => $gFields) {
+                $group = [];
+                foreach ((array)$gFields as $i => $field) {
+                    if (empty($field)) continue;
+                    $group[] = [
+                        'field'    => $field,
+                        'operator' => $post['cond_operator'][$gIdx][$i] ?? 'eq',
+                        'value'    => $post['cond_value'][$gIdx][$i]    ?? '',
+                    ];
+                }
+                if (!empty($group)) $condGroups[] = $group;
+            }
+
             $severities = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
             $outputModes = ['summary', 'detailed', 'last'];
             $data = [
@@ -84,6 +98,7 @@ class MonitorController extends Controller
                                           ? $post['passive_output_mode'] : 'summary',
                 'passive_max_lines'   => max(1, min(50, (int)($post['passive_max_lines'] ?? 10))),
                 'notif_enabled'       => empty($post['notif_enabled']) ? 0 : 1,
+                'conditions'          => empty($condGroups) ? null : json_encode($condGroups, JSON_UNESCAPED_UNICODE),
                 'created_by'          => $this->Auth()->getUser()->getUsername(),
                 'updated_by'          => $this->Auth()->getUser()->getUsername(),
             ];

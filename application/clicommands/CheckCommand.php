@@ -191,7 +191,11 @@ class CheckCommand extends Command
         $minN = $snum[$minSev] ?? 3;
         $since = date('Y-m-d H:i:s', time() - $hours * 3600);
 
-        $sql = 'SELECT host_address, host_name, severity, program, message, received_at FROM syslog_message WHERE received_at >= ?';
+        $conditions = is_string($rule['conditions'] ?? null)
+            ? (json_decode($rule['conditions'], true) ?? [])
+            : (array)($rule['conditions'] ?? []);
+
+        $sql = 'SELECT host_address, host_name, severity, program, message, facility, received_at FROM syslog_message WHERE received_at >= ?';
         $params = [$since];
         if ($onlyUnacked) $sql .= ' AND acknowledged = 0';
         if ($programFilter !== null) { $sql .= ' AND program = ?'; $params[] = $programFilter; }
@@ -218,6 +222,8 @@ class CheckCommand extends Command
             }
             if (!$hit) continue;
 
+            if (!empty($conditions) && !$this->_matchConditions($conditions, $row)) continue;
+
             $total++;
             $counts[$sev] = ($counts[$sev] ?? 0) + 1;
             $matched[] = ['sev' => $sev, 'sevNum' => $n, 'msg' => $row['message'] ?? '', 'time' => substr($row['received_at'] ?? '', 0, 19)];
@@ -230,15 +236,17 @@ class CheckCommand extends Command
     }
 
     /**
-     * Check open (unacknowledged) incidents for a correlation rule.
+     * Check open (unacknowledged) incidents for a correlation rule or a host.
      *
      * USAGE
      *
      *   icingacli syslog check incident --id RULE_ID
+     *   icingacli syslog check incident --host HOST
      *
      * OPTIONS
      *
-     *   --id              Correlation rule ID from syslog_correlation_rule table (required)
+     *   --id              Correlation rule ID from syslog_correlation_rule table
+     *   --host            Host IP or hostname — reports all open incidents for that host
      *   --warn            Warn threshold: number of open incidents (default: 1)
      *   --crit            Critical threshold: number of open incidents (default: 3)
      *   --passive         Also submit result to Icinga2 API
@@ -250,9 +258,51 @@ class CheckCommand extends Command
     {
         $this->_initPassive();
         $pdo  = $this->_buildPdo();
-        $id   = (int)$this->params->getRequired('id');
+        $id   = $this->params->get('id');
+        $host = $this->params->get('host');
         $warn = (int)$this->params->get('warn', 1);
         $crit = (int)$this->params->get('crit', 3);
+
+        if ($host !== null) {
+            // Per-host mode: show all open incidents for this host across all rules
+            $eStmt = $pdo->prepare(
+                'SELECT e.rule_name, e.corr_type, e.event_count, e.fired_at, e.severity
+                   FROM syslog_correlation_event e
+                  WHERE e.source_host = ? AND e.acknowledged = 0 AND e.delete_pending = 0
+                  ORDER BY e.fired_at DESC'
+            );
+            $eStmt->execute([$host]);
+            $events = $eStmt->fetchAll();
+            $open   = count($events);
+
+            $perfdata = "incidents_open={$open};{$warn};{$crit}";
+            $label    = $host;
+
+            if ($open >= $crit) {
+                $rules = implode(', ', array_slice(array_unique(array_column($events, 'rule_name')), 0, 3));
+                echo "[CRITICAL] {$label}: {$open} open incident(s) (rules: {$rules}) | {$perfdata}\n";
+                foreach (array_slice($events, 0, 5) as $ev) {
+                    echo " - [{$ev['rule_name']}] {$ev['event_count']}× " . substr($ev['fired_at'], 0, 16) . "\n";
+                }
+                $this->_doExit(2);
+            }
+            if ($open >= $warn) {
+                $rules = implode(', ', array_slice(array_unique(array_column($events, 'rule_name')), 0, 3));
+                echo "[WARNING] {$label}: {$open} open incident(s) (rules: {$rules}) | {$perfdata}\n";
+                foreach (array_slice($events, 0, 3) as $ev) {
+                    echo " - [{$ev['rule_name']}] {$ev['event_count']}× " . substr($ev['fired_at'], 0, 16) . "\n";
+                }
+                $this->_doExit(1);
+            }
+            echo "[OK] {$label}: no open incidents | {$perfdata}\n";
+            $this->_doExit(0);
+        }
+
+        if ($id === null) {
+            echo "[UNKNOWN] Specify --id RULE_ID or --host HOST\n";
+            $this->_doExit(3);
+        }
+        $id = (int)$id;
 
         $rStmt = $pdo->prepare('SELECT * FROM syslog_correlation_rule WHERE id = ?');
         $rStmt->execute([$id]);
@@ -263,7 +313,7 @@ class CheckCommand extends Command
 
         $eStmt = $pdo->prepare(
             'SELECT source_host, event_count, fired_at FROM syslog_correlation_event'
-            . ' WHERE rule_id = ? AND acknowledged = 0 ORDER BY fired_at DESC'
+            . ' WHERE rule_id = ? AND acknowledged = 0 AND delete_pending = 0 ORDER BY fired_at DESC'
         );
         $eStmt->execute([$id]);
         $events = $eStmt->fetchAll();
@@ -531,6 +581,46 @@ class CheckCommand extends Command
             if ($l !== '') $out .= "\n{$l}";
         }
         return $out;
+    }
+
+    private function _matchConditions(array $conditions, array $row): bool
+    {
+        $isGrouped = !empty($conditions) && is_array($conditions[0]) && !array_key_exists('field', $conditions[0]);
+        $groups    = $isGrouped ? $conditions : [$conditions];
+
+        foreach ($groups as $group) {
+            $groupOk = true;
+            foreach ($group as $cond) {
+                $field = $cond['field'] ?? '';
+                $op    = $cond['operator'] ?? 'eq';
+                $val   = (string)($cond['value'] ?? '');
+                $actual = match ($field) {
+                    'host_address' => (string)($row['host_address'] ?? ''),
+                    'host_name'    => (string)($row['host_name'] ?? ''),
+                    'program'      => (string)($row['program'] ?? ''),
+                    'message'      => (string)($row['message'] ?? ''),
+                    'severity'     => (string)($row['severity'] ?? ''),
+                    'facility'     => (string)($row['facility'] ?? ''),
+                    default        => '',
+                };
+                $ok = match ($op) {
+                    'eq'         => $actual === $val,
+                    'ne'         => $actual !== $val,
+                    'contains'   => str_contains($actual, $val),
+                    'startswith' => str_starts_with($actual, $val),
+                    'endswith'   => str_ends_with($actual, $val),
+                    'regex'      => (bool)@preg_match('/' . $val . '/i', $actual),
+                    'lt'         => is_numeric($actual) && is_numeric($val) && (float)$actual < (float)$val,
+                    'lte'        => is_numeric($actual) && is_numeric($val) && (float)$actual <= (float)$val,
+                    'gt'         => is_numeric($actual) && is_numeric($val) && (float)$actual > (float)$val,
+                    'gte'        => is_numeric($actual) && is_numeric($val) && (float)$actual >= (float)$val,
+                    default      => true,
+                };
+                if (!$ok) { $groupOk = false; break; }
+            }
+            if ($groupOk) return true;
+        }
+        return false;
     }
 
     private function _match(string $pattern, string $value): bool

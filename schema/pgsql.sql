@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS syslog_monitor (
     passive_output_mode VARCHAR(20)  NOT NULL DEFAULT 'summary',
     passive_max_lines   SMALLINT     NOT NULL DEFAULT 10,
     notif_enabled       SMALLINT     NOT NULL DEFAULT 0,
+    conditions          JSONB        DEFAULT NULL,
+    suppress_close_on   JSONB        DEFAULT NULL,
     created_at          TIMESTAMP    NOT NULL,
     created_by          VARCHAR(255) DEFAULT NULL,
     updated_at          TIMESTAMP    DEFAULT NULL,

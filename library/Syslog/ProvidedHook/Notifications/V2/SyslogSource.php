@@ -41,6 +41,8 @@ class SyslogSource implements SourceHook
             'source_host'             => $this->translate('Source Host'),
             'corr_type'               => $this->translate('Correlation Type'),
             'syslog_incident_rule_id' => $this->translate('Incident Rule ID'),
+            // Close event reason (present on severity=ok close events)
+            'close_reason'            => $this->translate('Close Reason'),
         ];
     }
 
@@ -102,8 +104,9 @@ class SyslogSource implements SourceHook
                 'uucp', 'cron', 'authpriv', 'ftp',
                 'local0', 'local1', 'local2', 'local3', 'local4', 'local5', 'local6', 'local7',
             ],
-            'corr_type'  => ['threshold', 'burst', 'multi_host'],
-            default      => null,
+            'corr_type'    => ['threshold', 'burst', 'multi_host', 'coherent'],
+            'close_reason' => ['housekeeping', 'deleted', 'ack', 'auto_resolve'],
+            default        => null,
         };
 
         if ($staticValues !== null) {

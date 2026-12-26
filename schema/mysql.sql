@@ -196,6 +196,21 @@ ALTER TABLE `syslog_correlation_rule`
   ADD COLUMN IF NOT EXISTS `resolve_conditions` JSON DEFAULT NULL
   COMMENT 'If set, a matching message auto-acknowledges open incidents from this rule on the same host';
 
+-- Migration: coherent correlation type
+ALTER TABLE `syslog_correlation_rule`
+  MODIFY COLUMN `corr_type` ENUM('threshold','burst','multi_host','coherent') NOT NULL DEFAULT 'threshold'
+  COMMENT 'threshold: N matching events from same host; burst: N any events from same host; multi_host: same pattern from N hosts; coherent: first match triggers, resolve message auto-acks';
+
+-- Migration: message conditions on monitor rules
+ALTER TABLE `syslog_monitor`
+  ADD COLUMN IF NOT EXISTS `conditions` JSON DEFAULT NULL
+  COMMENT 'Optional JSON condition groups applied per message in addition to host_patterns';
+
+-- Migration: suppress OK close event reasons on monitor rules
+ALTER TABLE `syslog_monitor`
+  ADD COLUMN IF NOT EXISTS `suppress_close_on` JSON DEFAULT NULL
+  COMMENT 'JSON array of close reasons to suppress: housekeeping, deleted, ack, auto_resolve';
+
 -- Migration: performance indexes
 -- Tag reverse lookup (find all messages for a given tag)
 ALTER TABLE `syslog_tag`

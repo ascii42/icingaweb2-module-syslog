@@ -221,6 +221,52 @@ class DirectorController extends Controller
                 ],
             ],
             [
+                'name'        => 'syslog_incident_host',
+                'passive'     => false,
+                'description' => $this->translate('Check open incidents for a specific host across all correlation rules. Assign via host.address. CRITICAL/WARNING when open incidents exist.'),
+                'body'        => [
+                    'object_name' => 'syslog_incident_host',
+                    'object_type' => 'object',
+                    'command'     => '/usr/bin/icingacli syslog check incident',
+                    'timeout'     => 60,
+                    'arguments'   => [
+                        '--host' => ['value' => '$syslog_incident_host$', 'required' => 'y'],
+                        '--warn' => ['value' => '$syslog_incident_warn$'],
+                        '--crit' => ['value' => '$syslog_incident_crit$'],
+                    ],
+                    'vars' => [
+                        'syslog_incident_host' => '$host.address$',
+                        'syslog_incident_warn' => '1',
+                        'syslog_incident_crit' => '3',
+                    ],
+                ],
+            ],
+            [
+                'name'        => 'syslog_incident_host_passive',
+                'passive'     => true,
+                'description' => $this->translate('Passive per-host incident check: submits result to Icinga2 API. Run from cron or Icinga scheduler.'),
+                'body'        => [
+                    'object_name' => 'syslog_incident_host_passive',
+                    'object_type' => 'object',
+                    'command'     => '/usr/bin/icingacli syslog check incident --passive-only',
+                    'timeout'     => 60,
+                    'arguments'   => [
+                        '--host'            => ['value' => '$syslog_incident_host$',     'required' => 'y'],
+                        '--warn'            => ['value' => '$syslog_incident_warn$'],
+                        '--crit'            => ['value' => '$syslog_incident_crit$'],
+                        '--passive-host'    => ['value' => '$syslog_passive_host$'],
+                        '--passive-service' => ['value' => '$syslog_passive_service$'],
+                    ],
+                    'vars' => [
+                        'syslog_incident_host'   => '$host.address$',
+                        'syslog_incident_warn'   => '1',
+                        'syslog_incident_crit'   => '3',
+                        'syslog_passive_host'    => '$host.name$',
+                        'syslog_passive_service' => '$service.name$',
+                    ],
+                ],
+            ],
+            [
                 'name'        => 'syslog_monitor_passive',
                 'passive'     => true,
                 'description' => $this->translate('Passive variant: submits result to Icinga2 API instead of returning exit code. Run from cron or Icinga scheduler.'),

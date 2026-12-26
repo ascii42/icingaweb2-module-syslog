@@ -704,7 +704,7 @@ class SyslogBackend
                         ? "SUM(CASE WHEN fired_at >= NOW() - INTERVAL '24 hours' THEN 1 ELSE 0 END)"
                         : 'SUM(CASE WHEN fired_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 24 HOUR) THEN 1 ELSE 0 END)'
                 ),
-            ])
+            ])->where('delete_pending = 0')
         );
         return $row ? (array)$row : ['total' => 0, 'unacked' => 0, 'critical' => 0, 'last_24h' => 0];
     }

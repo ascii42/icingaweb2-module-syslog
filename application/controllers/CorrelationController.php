@@ -86,7 +86,7 @@ class CorrelationController extends Controller
                 if (!empty($group)) $resolveGroups[] = $group;
             }
 
-            $corrTypes = ['threshold', 'burst', 'multi_host'];
+            $corrTypes = ['threshold', 'burst', 'multi_host', 'coherent'];
             $actions   = ['tag', 'set_severity', 'notify'];
 
             $data = [

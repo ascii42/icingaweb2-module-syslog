@@ -82,11 +82,15 @@ $operators = [
       <option value="multi_host" <?= $ct === 'multi_host' ? 'selected' : '' ?>>
         <?= $this->translate('Multi-Host — same pattern from N different hosts within window') ?>
       </option>
+      <option value="coherent" <?= $ct === 'coherent' ? 'selected' : '' ?>>
+        <?= $this->translate('Coherent — trigger on first match; resolve message auto-acknowledges the incident and all matched messages') ?>
+      </option>
     </select>
     <p class="description">
       <strong><?= $this->translate('Threshold') ?></strong>: <?= $this->translate('Triggers when the same host produces N messages that match the conditions within the time window. Classic for detecting SSH brute-force, error storms, authentication failures.') ?>
       <strong><?= $this->translate('Burst') ?></strong>: <?= $this->translate('Triggers when any N messages arrive from the same host — conditions are ignored. Useful for detecting flooding/DoS.') ?>
       <strong><?= $this->translate('Multi-Host') ?></strong>: <?= $this->translate('Triggers when N different hosts produce messages matching the conditions — useful for detecting spreading issues like a worm or config error rollout.') ?>
+      <strong><?= $this->translate('Coherent') ?></strong>: <?= $this->translate('Opens an incident on the first matching message from a host. When a resolve condition matches from the same host, the incident AND all individual trigger messages are auto-acknowledged. Ideal for service stop/start pairs (e.g. daemon restarts).') ?>
     </p>
   </div>
 
@@ -395,14 +399,20 @@ $operators = [
     container.appendChild(makeGroup(gCounter++));
   });
 
-  // Show/hide conditions based on correlation type
-  var typeSel  = document.getElementById('corr-type-sel');
-  var wrap     = document.getElementById('corr-conditions-wrap');
-  var burstHint = document.getElementById('burst-hint');
+  // Show/hide conditions/threshold based on correlation type
+  var typeSel      = document.getElementById('corr-type-sel');
+  var wrap         = document.getElementById('corr-conditions-wrap');
+  var burstHint    = document.getElementById('burst-hint');
+  var threshGroup  = document.querySelector('input[name="threshold"]').closest('.control-group');
+  var windowGroup  = document.querySelector('input[name="window_seconds"]').closest('.control-group');
   function updateType() {
-    var isBurst = typeSel.value === 'burst';
+    var v = typeSel.value;
+    var isBurst    = v === 'burst';
+    var isCoherent = v === 'coherent';
     wrap.style.display      = isBurst ? 'none' : '';
     burstHint.style.display = isBurst ? '' : 'none';
+    threshGroup.style.display = isCoherent ? 'none' : '';
+    windowGroup.style.display = isCoherent ? 'none' : '';
   }
   typeSel.addEventListener('change', updateType);
   updateType();

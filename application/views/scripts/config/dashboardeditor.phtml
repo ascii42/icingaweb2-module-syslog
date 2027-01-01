@@ -1,0 +1,71 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem">
+  <h2 style="margin:0"><?= $this->translate('Dashboard Editor') ?></h2>
+  <a href="<?= $this->href('syslog/config/editcustomcat') ?>"
+     style="padding:5px 14px;border-radius:3px;background:#4a90d9;color:#fff;font-size:.88em;text-decoration:none">
+    + <?= $this->translate('New Dashboard') ?>
+  </a>
+</div>
+
+<p style="color:#888;font-size:.88em;margin-bottom:1.4rem">
+  <?= $this->translate('Built-in dashboards can be cloned to create a custom variant. Custom dashboards can be edited, cloned, or deleted.') ?>
+</p>
+
+<h3 style="font-size:.82em;color:#aaa;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.5rem"><?= $this->translate('Built-in Dashboards') ?></h3>
+<table class="common-table" style="width:100%;font-size:.85em;margin-bottom:1.6rem">
+  <thead><tr>
+    <th><?= $this->translate('Key') ?></th>
+    <th><?= $this->translate('Title') ?></th>
+    <th style="text-align:right"><?= $this->translate('Actions') ?></th>
+  </tr></thead>
+  <tbody>
+  <?php foreach ($this->builtinCats as $k): ?>
+  <tr>
+    <td style="font-family:monospace;color:#888"><?= $this->escape($k) ?></td>
+    <td><?= $this->escape(ucfirst($k)) ?></td>
+    <td style="text-align:right">
+      <a href="<?= $this->href('syslog/config/clonecat', ['src' => $k]) ?>"
+         style="color:#4a90d9;font-size:.83em;text-decoration:none">Clone</a>
+    </td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+
+<h3 style="font-size:.82em;color:#aaa;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.5rem"><?= $this->translate('Custom Dashboards') ?></h3>
+<?php if (empty($this->customCats)): ?>
+<p style="color:#666;font-size:.85em"><?= $this->translate('No custom dashboards yet. Use the New button or clone a built-in dashboard to get started.') ?></p>
+<?php else: ?>
+<table class="common-table" style="width:100%;font-size:.85em">
+  <thead><tr>
+    <th><?= $this->translate('Key') ?></th>
+    <th><?= $this->translate('Title') ?></th>
+    <th><?= $this->translate('Subs') ?></th>
+    <th style="text-align:right"><?= $this->translate('Actions') ?></th>
+  </tr></thead>
+  <tbody>
+  <?php foreach ($this->customCats as $k => $cat): ?>
+  <tr>
+    <td style="font-family:monospace;color:#888"><?= $this->escape($k) ?></td>
+    <td style="font-weight:bold">
+      <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:<?= $this->escape($cat['color'] ?? '#4a90d9') ?>;margin-right:6px;vertical-align:middle"></span>
+      <?= $this->escape($cat['title'] ?? $k) ?>
+    </td>
+    <td style="color:#888"><?= count((array)($cat['subs'] ?? [])) ?></td>
+    <td style="text-align:right;white-space:nowrap">
+      <a href="<?= $this->href('syslog/config/editcustomcat', ['key' => $k]) ?>"
+         style="color:#4a90d9;font-size:.83em;text-decoration:none;margin-right:10px">Edit</a>
+      <a href="<?= $this->href('syslog/config/clonecat', ['src' => $k]) ?>"
+         style="color:#27ae60;font-size:.83em;text-decoration:none;margin-right:10px">Clone</a>
+      <a href="<?= $this->href('syslog/config/deletecustomcat', ['key' => $k]) ?>"
+         onclick="return confirm('Delete dashboard \'<?= $this->escape(addslashes($k)) ?>\'?')"
+         style="color:#e74c3c;font-size:.83em;text-decoration:none">Delete</a>
+    </td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<?php endif ?>
+</div>

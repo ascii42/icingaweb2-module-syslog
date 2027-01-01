@@ -33,6 +33,9 @@
   <button type="button" class="btn-default" id="toggle-corr-import">
     &#x21E7; <?= $this->translate('Import Rules') ?>
   </button>
+  <button type="button" class="btn-default" id="toggle-corr-import-ext">
+    &#x2601; <?= $this->translate('Import from External Pollers') ?>
+  </button>
 </p>
 <div id="corr-import-wrap" style="display:none;margin-bottom:12px;max-width:560px">
   <form method="post" action="<?= $this->href('syslog/correlation/import') ?>" enctype="multipart/form-data">
@@ -45,9 +48,53 @@
     </div>
   </form>
 </div>
+<?php
+$_importDescs = [
+    'splunk' => $this->translate('Imports scheduled/alert-enabled saved searches. Keywords from the SPL query become message-contains conditions. Rules starting with "Splunk: " are skipped as duplicates.'),
+    'wazuh'  => $this->translate('Imports detection rules at or above min_level (default 10). MITRE fields are carried over. Rules starting with "Wazuh: " are skipped as duplicates.'),
+];
+?>
+<div id="corr-import-ext-wrap" style="display:none;margin-bottom:16px;border:1px solid var(--border-color,rgba(255,255,255,.12));border-radius:4px;padding:12px 14px">
+  <strong style="display:block;margin-bottom:6px"><?= $this->translate('Import correlation rules from external pollers') ?></strong>
+  <p style="margin:0 0 12px;font-size:.88em;color:var(--text-color-light,rgba(255,255,255,.65))">
+    <?= $this->translate('Configured pollers with enabled=1 are shown below. Splunk and Wazuh support rule import; other poller types aggregate logs but do not expose rule definitions.') ?>
+  </p>
+  <?php if (empty($this->configuredPollers)): ?>
+    <p style="font-size:.88em;color:var(--text-color-light,rgba(255,255,255,.65))"><?= $this->translate('No external pollers with enabled=1 found in config.ini.') ?></p>
+  <?php else: ?>
+  <div style="display:flex;gap:16px;flex-wrap:wrap">
+    <?php foreach ($this->configuredPollers as $_p): ?>
+    <div style="flex:1;min-width:220px;max-width:320px">
+      <strong style="font-size:.9em"><?= $this->escape($_p['display']) ?></strong>
+      <?php if ($_p['can_import']): ?>
+        <p style="margin:4px 0 8px;font-size:.82em;color:var(--text-color-light,rgba(255,255,255,.65))">
+          <?= $_importDescs[$_p['type']] ?? '' ?>
+        </p>
+        <form method="post" action="<?= $this->href('syslog/correlation/importfrom') ?>">
+          <input type="hidden" name="source" value="<?= $this->escape($_p['section']) ?>">
+          <div class="icinga-controls">
+            <button type="submit" class="btn-primary">
+              <?= sprintf($this->translate('Import from %s'), $this->escape($_p['display'])) ?>
+            </button>
+          </div>
+        </form>
+      <?php else: ?>
+        <p style="margin:4px 0;font-size:.82em;color:var(--text-color-light,rgba(255,255,255,.65))">
+          <?= $this->translate('Rule import not available for this poller type.') ?>
+        </p>
+      <?php endif ?>
+    </div>
+    <?php endforeach ?>
+  </div>
+  <?php endif ?>
+</div>
 <script>
 document.getElementById('toggle-corr-import').addEventListener('click', function() {
   var el = document.getElementById('corr-import-wrap');
+  el.style.display = el.style.display === 'none' ? '' : 'none';
+});
+document.getElementById('toggle-corr-import-ext').addEventListener('click', function() {
+  var el = document.getElementById('corr-import-ext-wrap');
   el.style.display = el.style.display === 'none' ? '' : 'none';
 });
 </script>

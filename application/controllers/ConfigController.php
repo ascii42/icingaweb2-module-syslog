@@ -3,6 +3,7 @@
 namespace Icinga\Module\Syslog\Controllers;
 
 use Icinga\Application\Config;
+use Icinga\Module\Syslog\Controllers\DashboardController;
 use Icinga\Web\Controller;
 use Icinga\Web\Notification;
 use Icinga\Web\Url;
@@ -83,7 +84,7 @@ class ConfigController extends Controller
             $post = $this->getRequest()->getPost();
 
             if (!empty($post['daemon_start'])) {
-                exec('/usr/bin/sudo -n /bin/systemctl start syslog-daemon 2>&1', $out, $rc);
+                exec('/usr/bin/sudo -n /bin/systemctl start icinga-syslog 2>&1', $out, $rc);
                 if ($rc === 0) {
                     Notification::success($this->translate('Daemon started.'));
                 } else {
@@ -93,7 +94,7 @@ class ConfigController extends Controller
                 return;
             }
             if (!empty($post['daemon_stop'])) {
-                exec('/usr/bin/sudo -n /bin/systemctl stop syslog-daemon 2>&1', $out, $rc);
+                exec('/usr/bin/sudo -n /bin/systemctl stop icinga-syslog 2>&1', $out, $rc);
                 if ($rc === 0) {
                     Notification::success($this->translate('Daemon stopped.'));
                 } else {
@@ -103,7 +104,7 @@ class ConfigController extends Controller
                 return;
             }
             if (!empty($post['daemon_restart'])) {
-                exec('/usr/bin/sudo -n /bin/systemctl restart syslog-daemon 2>&1', $out, $rc);
+                exec('/usr/bin/sudo -n /bin/systemctl restart icinga-syslog 2>&1', $out, $rc);
                 if ($rc === 0) {
                     Notification::success($this->translate('Daemon restarted.'));
                 } else {
@@ -144,7 +145,7 @@ class ConfigController extends Controller
             $cfg->setSection('spool', [
                 'type'     => in_array($post['spool_type'] ?? '', ['none', 'file', 'redis'], true)
                               ? $post['spool_type'] : 'none',
-                'dir'      => trim($post['spool_dir'] ?? '/var/spool/syslog-daemon') ?: '/var/spool/syslog-daemon',
+                'dir'      => trim($post['spool_dir'] ?? '/var/spool/icinga-syslog') ?: '/var/spool/icinga-syslog',
                 'fallback' => ($post['spool_fallback'] ?? '') === 'file' ? 'file' : 'none',
             ]);
             $cfg->setSection('redis', [
@@ -162,7 +163,7 @@ class ConfigController extends Controller
             $spoolNote = '';
             if ($needsSpoolDir) {
                 $spoolNote = $this->_ensureSpoolDir(
-                    trim($post['spool_dir'] ?? '/var/spool/syslog-daemon') ?: '/var/spool/syslog-daemon',
+                    trim($post['spool_dir'] ?? '/var/spool/icinga-syslog') ?: '/var/spool/icinga-syslog',
                     trim($post['user'] ?? 'syslog'),
                     trim($post['group'] ?? 'syslog')
                 );
@@ -170,10 +171,10 @@ class ConfigController extends Controller
 
             $wantAutostart = !empty($post['autostart']);
             exec('/usr/bin/sudo -n /bin/systemctl ' . ($wantAutostart ? 'enable' : 'disable')
-                 . ' syslog-daemon 2>&1');
+                 . ' icinga-syslog 2>&1');
 
             if (!empty($post['save_restart'])) {
-                exec('/usr/bin/sudo -n /bin/systemctl restart syslog-daemon 2>&1', $out, $rc);
+                exec('/usr/bin/sudo -n /bin/systemctl restart icinga-syslog 2>&1', $out, $rc);
                 if ($rc === 0) {
                     Notification::success($this->translate('Configuration saved and daemon restarted.') . $spoolNote);
                 } else {
@@ -308,12 +309,12 @@ class ConfigController extends Controller
     private function _checkDaemonStatus(): array
     {
         $autostart = false;
-        exec('systemctl is-enabled syslog-daemon 2>/dev/null', $enLines, $enRc);
+        exec('systemctl is-enabled icinga-syslog 2>/dev/null', $enLines, $enRc);
         if ($enRc !== 127) {
             $autostart = (trim($enLines[0] ?? '') === 'enabled');
         }
 
-        exec('systemctl is-active syslog-daemon 2>/dev/null', $lines, $rc);
+        exec('systemctl is-active icinga-syslog 2>/dev/null', $lines, $rc);
         if ($rc !== 127) {
             return [
                 'running'  => ($rc === 0),
@@ -323,7 +324,7 @@ class ConfigController extends Controller
             ];
         }
 
-        exec('pgrep -a -f syslog-daemon.py 2>/dev/null', $pids, $rc2);
+        exec('pgrep -a -f syslog-daemon.php 2>/dev/null', $pids, $rc2);
         return [
             'running'  => ($rc2 === 0),
             'autostart'=> $autostart,
@@ -883,6 +884,348 @@ class ConfigController extends Controller
         $this->redirectNow(Url::fromPath('syslog/config/externalpollers'));
     }
 
+    public function dashboardsAction(): void
+    {
+        $this->_configTab('dashboards', $this->translate('Dashboards'));
+        $cfg = Config::module('syslog');
+
+        if ($this->getRequest()->isPost()) {
+            $post = $this->getRequest()->getPost();
+
+            // JSON import
+            if (!empty($post['do_import'])) {
+                $raw = trim($post['import_json'] ?? '');
+                if ($raw === '') {
+                    Notification::error($this->translate('Import failed: no JSON provided.'));
+                    $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+                    return;
+                }
+                $data = @json_decode($raw, true);
+                if (!is_array($data)) {
+                    Notification::error($this->translate('Import failed: invalid JSON format.'));
+                    $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+                    return;
+                }
+                $builtinCats = ['firewall','network','security','linux','windows','proxmox','vmware'];
+
+                // Full-template format (version 2 with 'categories' key)
+                if (($data['type'] ?? '') === 'full-template' && isset($data['categories']) && is_array($data['categories'])) {
+                    $dashSection = [];
+                    $customCats  = [];
+                    $validExtras = ['deny_count','unique_ips','src_ips','top_programs'];
+
+                    foreach ($data['categories'] as $catKey => $catData) {
+                        if (!is_string($catKey) || !is_array($catData)) continue;
+                        $catKey = preg_replace('/[^a-z0-9_]/', '', strtolower($catKey));
+                        if ($catKey === '' || $catKey === 'overview') continue;
+
+                        $enabled = !(isset($catData['enabled']) && $catData['enabled'] === false);
+                        if (in_array($catKey, $builtinCats, true)) {
+                            $dashSection[$catKey] = $enabled ? '1' : '0';
+                        } else {
+                            $subs = [];
+                            foreach ((array)($catData['subs'] ?? []) as $sk => $sub) {
+                                if (!is_string($sk) || !is_array($sub)) continue;
+                                $sk = preg_replace('/[^a-z0-9_]/', '', strtolower($sk));
+                                if ($sk === '') continue;
+                                $subEntry = [
+                                    'title' => (string)($sub['title'] ?? $sk),
+                                    'desc'  => (string)($sub['desc']  ?? ''),
+                                    'where' => (string)($sub['where'] ?? ''),
+                                    'extra' => in_array($sub['extra'] ?? null, $validExtras, true) ? $sub['extra'] : null,
+                                    'fmt'   => (string)($sub['fmt']   ?? ''),
+                                ];
+                                if (isset($sub['hostsLabel'])) {
+                                    $subEntry['hostsLabel'] = (string)$sub['hostsLabel'];
+                                    $subEntry['hostsColor'] = (string)($sub['hostsColor'] ?? '#27ae60');
+                                    $subEntry['progsLabel'] = (string)($sub['progsLabel'] ?? 'Top Programs');
+                                    $subEntry['progsColor'] = (string)($sub['progsColor'] ?? '#8e44ad');
+                                    $subEntry['showFlow']   = !empty($sub['showFlow']);
+                                    $subEntry['isFlowDash'] = !empty($sub['isFlowDash']);
+                                }
+                                $subs[$sk] = $subEntry;
+                            }
+                            $customCats[$catKey] = [
+                                'title'   => (string)($catData['title'] ?? $catKey),
+                                'desc'    => (string)($catData['desc']  ?? ''),
+                                'color'   => preg_match('/^#[0-9a-fA-F]{6}$/', $catData['color'] ?? '') ? $catData['color'] : '#4a90d9',
+                                'enabled' => $enabled,
+                                'subs'    => $subs,
+                            ];
+                        }
+                    }
+
+                    if (!empty($dashSection)) {
+                        $cfg->setSection('dashboards', $dashSection);
+                        $cfg->saveIni();
+                    }
+
+                    if (!empty($customCats)) {
+                        $customPath = '/etc/icingaweb2/modules/syslog/custom_dashboards.json';
+                        $existing   = [];
+                        if (file_exists($customPath)) {
+                            $existing = @json_decode(@file_get_contents($customPath), true) ?: [];
+                        }
+                        $merged = array_merge(is_array($existing) ? $existing : [], $customCats);
+                        @file_put_contents($customPath, json_encode($merged, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+                    }
+
+                    Notification::success(sprintf(
+                        $this->translate('Template imported: %d built-in categories updated, %d custom categories added.'),
+                        count($dashSection), count($customCats)
+                    ));
+                    $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+                    return;
+                }
+
+                // Legacy format with 'dashboards' key
+                if (!empty($data['dashboards']) && is_array($data['dashboards'])) {
+                    $section = [];
+                    foreach ($builtinCats as $cat) {
+                        if (isset($data['dashboards'][$cat])) {
+                            $entry       = $data['dashboards'][$cat];
+                            $section[$cat] = (isset($entry['enabled']) && $entry['enabled'] === false) ? '0' : '1';
+                        }
+                    }
+                    if (!empty($section)) {
+                        $cfg->setSection('dashboards', $section);
+                        $cfg->saveIni();
+                        Notification::success($this->translate('Dashboard configuration imported.'));
+                    } else {
+                        Notification::warning($this->translate('Import: no recognised dashboard entries found in JSON.'));
+                    }
+                    $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+                    return;
+                }
+
+                Notification::error($this->translate('Import failed: unrecognised JSON format.'));
+                $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+                return;
+            }
+
+            $cfg->setSection('dashboards', [
+                'firewall' => empty($post['firewall']) ? '0' : '1',
+                'network'  => empty($post['network'])  ? '0' : '1',
+                'security' => empty($post['security']) ? '0' : '1',
+                'linux'    => empty($post['linux'])    ? '0' : '1',
+                'windows'  => empty($post['windows'])  ? '0' : '1',
+                'proxmox'  => empty($post['proxmox'])  ? '0' : '1',
+                'vmware'   => empty($post['vmware'])   ? '0' : '1',
+            ]);
+            $cfg->saveIni();
+            Notification::success($this->translate('Dashboard configuration saved.'));
+            $this->redirectNow(Url::fromPath('syslog/config/dashboards'));
+        }
+
+        $sec = $cfg->getSection('dashboards');
+        $this->view->enabled = [
+            'firewall' => $sec->get('firewall', '0') !== '0',
+            'network'  => $sec->get('network',  '0') !== '0',
+            'security' => $sec->get('security', '0') !== '0',
+            'linux'    => $sec->get('linux',    '0') !== '0',
+            'windows'  => $sec->get('windows',  '0') !== '0',
+            'proxmox'  => $sec->get('proxmox',  '0') !== '0',
+            'vmware'   => $sec->get('vmware',   '0') !== '0',
+        ];
+        $this->view->catDescs = [
+            'firewall' => $this->translate('Traffic policy enforcement, blocked connections, and firewall events (FortiGate, iptables, Cisco ASA).'),
+            'network'  => $this->translate('Interface state changes, routing events, DHCP, and DNS (BGP, OSPF, named, dhcpd).'),
+            'security' => $this->translate('Authentication failures, privilege escalation, and intrusion attempts (SSH, sudo, auditd).'),
+            'linux'    => $this->translate('Linux system, kernel, and application logs (systemd, cron, iptables, service daemons).'),
+            'windows'  => $this->translate('Windows event log forwarding — system, security, and application events (nxlog, winlogbeat, sysmon).'),
+            'proxmox'  => $this->translate('VM and container lifecycle, HA, storage, and cluster events (pvedaemon, corosync, Ceph).'),
+            'vmware'   => $this->translate('vCenter, ESXi host, and virtual machine events (vpxd, hostd, vmkernel).'),
+        ];
+    }
+
+    // -------------------------------------------------------------------------
+    // Dashboard editor
+    // -------------------------------------------------------------------------
+
+    private const CUSTOM_CATS_PATH = '/etc/icingaweb2/modules/syslog/custom_dashboards.json';
+    private const BUILTIN_CATS     = ['firewall','network','security','linux','windows','proxmox','vmware'];
+    private const VALID_EXTRAS     = ['','deny_count','unique_ips','src_ips','top_programs'];
+
+    private function _loadCustomCatsRaw(): array
+    {
+        if (!file_exists(self::CUSTOM_CATS_PATH)) return [];
+        $raw = @json_decode(@file_get_contents(self::CUSTOM_CATS_PATH), true);
+        return is_array($raw) ? $raw : [];
+    }
+
+    private function _saveCustomCatsRaw(array $cats): void
+    {
+        @file_put_contents(self::CUSTOM_CATS_PATH, json_encode($cats, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+    }
+
+    public function dashboardeditorAction(): void
+    {
+        $this->_configTab('dashboardeditor', $this->translate('Dashboard Editor'));
+        $this->view->builtinCats = self::BUILTIN_CATS;
+        $this->view->customCats  = $this->_loadCustomCatsRaw();
+    }
+
+    public function editcustomcatAction(): void
+    {
+        $this->_configTab('dashboardeditor', $this->translate('Dashboard Editor'));
+        $key      = preg_replace('/[^a-z0-9_]/', '', strtolower(trim($this->params->get('key', ''))));
+        $cloneSrc = preg_replace('/[^a-z0-9_]/', '', strtolower(trim($this->params->get('clone', ''))));
+        $isNew    = ($key === '');
+        $cats     = $this->_loadCustomCatsRaw();
+        $existing = (!$isNew && isset($cats[$key])) ? $cats[$key] : null;
+
+        // Pre-fill form when cloning a built-in dashboard
+        if (!$isNew && $existing === null && $cloneSrc !== '') {
+            $builtins = DashboardController::builtinCatDefinitions();
+            if (isset($builtins[$cloneSrc])) {
+                $existing = [
+                    'title' => $builtins[$cloneSrc]['title'] . ' (Copy)',
+                    'desc'  => $builtins[$cloneSrc]['desc'] ?? '',
+                    'color' => $builtins[$cloneSrc]['color'] ?? '#4a90d9',
+                    'subs'  => [],
+                ];
+                foreach ($builtins[$cloneSrc]['subs'] as $sk => $sv) {
+                    $existing['subs'][$sk] = $sv;
+                }
+            }
+        }
+
+        if ($this->getRequest()->isPost()) {
+            $post   = $this->getRequest()->getPost();
+            $newKey = $isNew
+                ? preg_replace('/[^a-z0-9_]/', '', strtolower(trim($post['cat_key'] ?? '')))
+                : $key; // key field is not rendered on edit forms — use URL param
+            if ($newKey === '' || in_array($newKey, self::BUILTIN_CATS, true)) {
+                Notification::error($this->translate('Invalid or reserved dashboard key.'));
+                $this->redirectNow(Url::fromPath('syslog/config/editcustomcat', $isNew ? [] : ['key' => $key]));
+                return;
+            }
+
+            $subs = [];
+            foreach ((array)($post['subs'] ?? []) as $sd) {
+                $sk = preg_replace('/[^a-z0-9_]/', '', strtolower(trim($sd['key'] ?? '')));
+                if ($sk === '') continue;
+                $entry = [
+                    'title' => trim($sd['title'] ?? $sk),
+                    'desc'  => trim($sd['desc']  ?? ''),
+                    'where' => trim($sd['where'] ?? ''),
+                    'extra' => in_array($sd['extra'] ?? '', self::VALID_EXTRAS, true) ? ($sd['extra'] ?: null) : null,
+                    'fmt'   => trim($sd['fmt']   ?? ''),
+                ];
+                if (trim($sd['hostsLabel'] ?? '') !== '') {
+                    $entry['hostsLabel'] = trim($sd['hostsLabel']);
+                    $entry['hostsColor'] = preg_match('/^#[0-9a-fA-F]{6}$/', $sd['hostsColor'] ?? '') ? $sd['hostsColor'] : '#27ae60';
+                    $entry['progsLabel'] = trim($sd['progsLabel'] ?? 'Top Programs') ?: 'Top Programs';
+                    $entry['progsColor'] = preg_match('/^#[0-9a-fA-F]{6}$/', $sd['progsColor'] ?? '') ? $sd['progsColor'] : '#8e44ad';
+                    $entry['showFlow']   = !empty($sd['showFlow']);
+                    $entry['isFlowDash'] = !empty($sd['isFlowDash']);
+                }
+                $subs[$sk] = $entry;
+            }
+
+            $catData = [
+                'title' => trim($post['cat_title'] ?? $newKey),
+                'desc'  => trim($post['cat_desc']  ?? ''),
+                'color' => preg_match('/^#[0-9a-fA-F]{6}$/', $post['cat_color'] ?? '') ? $post['cat_color'] : '#4a90d9',
+                'subs'  => $subs,
+            ];
+
+            // If key changed (rename), remove old entry
+            if (!$isNew && $key !== $newKey) unset($cats[$key]);
+            $cats[$newKey] = $catData;
+            $this->_saveCustomCatsRaw($cats);
+
+            // Also update enabled state in module config
+            $cfg = Config::module('syslog');
+            $dashSec = [];
+            foreach ($cfg->getSection('dashboards') as $k => $v) { $dashSec[$k] = $v; }
+            $dashSec[$newKey] = !empty($post['cat_enabled']) ? '1' : '0';
+            $cfg->setSection('dashboards', $dashSec);
+            $cfg->saveIni();
+
+            Notification::success($this->translate('Dashboard saved.'));
+            $this->redirectNow(Url::fromPath('syslog/config/dashboardeditor'));
+        }
+
+        $this->view->key      = $key;
+        $this->view->isNew    = $isNew;
+        $this->view->existing = $existing;
+        $this->view->validExtras = self::VALID_EXTRAS;
+        $this->view->builtinDefs = DashboardController::builtinCatDefinitions();
+
+        // Enabled state
+        $sec = Config::module('syslog')->getSection('dashboards');
+        $this->view->catEnabled = $existing !== null
+            ? ($sec->get($key, '0') !== '0')
+            : false;
+    }
+
+    public function deletecustomcatAction(): void
+    {
+        $this->assertPermission('config/modules');
+        $key  = preg_replace('/[^a-z0-9_]/', '', strtolower(trim($this->params->get('key', ''))));
+        if ($key !== '' && !in_array($key, self::BUILTIN_CATS, true)) {
+            $cats = $this->_loadCustomCatsRaw();
+            unset($cats[$key]);
+            $this->_saveCustomCatsRaw($cats);
+            // Remove from enabled config
+            $cfg = Config::module('syslog');
+            $dashSec = [];
+            foreach ($cfg->getSection('dashboards') as $k => $v) {
+                if ($k !== $key) $dashSec[$k] = $v;
+            }
+            $cfg->setSection('dashboards', $dashSec);
+            $cfg->saveIni();
+            Notification::success($this->translate('Dashboard deleted.'));
+        }
+        $this->redirectNow(Url::fromPath('syslog/config/dashboardeditor'));
+    }
+
+    public function clonecatAction(): void
+    {
+        $this->assertPermission('config/modules');
+        $src  = trim($this->params->get('src', ''));
+        $cats = $this->_loadCustomCatsRaw();
+
+        // Load source: built-in or custom
+        $srcData = null;
+        if (in_array($src, self::BUILTIN_CATS, true)) {
+            // Read from DashboardController's CATS via a temporary include path
+            $ctrlFile = dirname(__DIR__) . '/controllers/DashboardController.php';
+            if (file_exists($ctrlFile)) {
+                // We can't easily instantiate DashboardController here, so we
+                // copy what we can from the custom cats or fall back to a stub.
+                // Best approach: redirect to edit with src param pre-filled
+                $newKey = $src . '_copy';
+                $i = 2;
+                while (isset($cats[$newKey]) || in_array($newKey, self::BUILTIN_CATS, true)) {
+                    $newKey = $src . '_copy' . $i++;
+                }
+                $this->redirectNow(Url::fromPath('syslog/config/editcustomcat', ['clone' => $src, 'key' => $newKey]));
+                return;
+            }
+        } elseif (isset($cats[$src])) {
+            $srcData = $cats[$src];
+        }
+
+        if ($srcData === null) {
+            $this->redirectNow(Url::fromPath('syslog/config/dashboardeditor'));
+            return;
+        }
+
+        $newKey = $src . '_copy';
+        $i = 2;
+        while (isset($cats[$newKey]) || in_array($newKey, self::BUILTIN_CATS, true)) {
+            $newKey = $src . '_copy' . $i++;
+        }
+
+        $cats[$newKey]          = $srcData;
+        $cats[$newKey]['title'] = $srcData['title'] . ' (Copy)';
+        $this->_saveCustomCatsRaw($cats);
+        Notification::success(sprintf($this->translate('Dashboard cloned as "%s".'), $newKey));
+        $this->redirectNow(Url::fromPath('syslog/config/editcustomcat', ['key' => $newKey]));
+    }
+
     private function _configTab(string $name, string $label): void
     {
         $this->getTabs()
@@ -893,6 +1236,8 @@ class ConfigController extends Controller
             ->add('director',        ['label' => $this->translate('Director'),         'url' => 'syslog/config/director'])
             ->add('notifications',   ['label' => $this->translate('Notifications'),    'url' => 'syslog/config/notifications'])
             ->add('externalpollers', ['label' => $this->translate('External Pollers'), 'url' => 'syslog/config/externalpollers'])
+            ->add('dashboards',      ['label' => $this->translate('Dashboards'),       'url' => 'syslog/config/dashboards'])
+            ->add('dashboardeditor', ['label' => $this->translate('Dashboard Editor'), 'url' => 'syslog/config/dashboardeditor'])
             ->activate($name);
         $this->view->title = $label;
     }

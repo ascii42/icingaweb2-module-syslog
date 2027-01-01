@@ -6,7 +6,7 @@ Documentation=https://github.com/ascii42/icingaweb2-module-syslog
 OnBootSec=30
 OnUnitActiveSec=5min
 RandomizedDelaySec=10
-Unit=syslog-beacon.service
+Unit=icinga-syslog-beacon.service
 
 [Install]
 WantedBy=timers.target

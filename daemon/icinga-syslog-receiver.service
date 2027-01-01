@@ -6,10 +6,10 @@ Wants=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/local/lib/syslog-daemon/syslog-receiver.py
+ExecStart=/usr/bin/python3 /usr/local/lib/icinga-syslog/syslog-receiver.py
 Restart=on-failure
 RestartSec=5
-SyslogIdentifier=syslog-receiver
+SyslogIdentifier=icinga-syslog-receiver
 StandardOutput=journal
 StandardError=journal
 

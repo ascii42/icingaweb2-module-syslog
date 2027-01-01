@@ -9,6 +9,7 @@ use Icinga\Cli\Command;
  * Setup helpers for icingaweb2-module-syslog
  *
  * Usage:
+ *   icingacli syslog setup daemon        [--apply] [--start]
  *   icingacli syslog setup user          [--apply]
  *   icingacli syslog setup notifications [--apply] [--url URL]
  *   icingacli syslog setup redis         [--apply] [--password PASS]
@@ -16,6 +17,232 @@ use Icinga\Cli\Command;
  */
 class SetupCommand extends Command
 {
+    /**
+     * Install, configure and start the icinga-syslog systemd service.
+     *
+     * USAGE
+     *
+     *   icingacli syslog setup daemon [OPTIONS]
+     *
+     * OPTIONS
+     *
+     *   --apply    Install service file, create directories, install sudoers rule (default: dry-run)
+     *   --start    Start (or restart) the service after setup (implies --apply)
+     */
+    public function daemonAction(): void
+    {
+        $apply  = $this->params->get('apply') !== null;
+        $start  = $this->params->get('start')  !== null;
+
+        // --start implies --apply
+        if ($start) {
+            $apply = true;
+        }
+
+        if ($apply && posix_geteuid() !== 0) {
+            echo "ERROR: --apply requires root privileges (run with sudo)\n";
+            exit(3);
+        }
+
+        $this->_line('=', 60);
+        echo "  Syslog - Daemon Setup\n";
+        $this->_line('=', 60);
+        echo "\n";
+
+        // --- PHP binary ---
+        $phpBin = trim((string)shell_exec('which php 2>/dev/null'));
+        if ($phpBin === '') {
+            foreach (['php8.4', 'php8.3', 'php8.2', 'php8.1', 'php8.0'] as $v) {
+                $bin = trim((string)shell_exec("which {$v} 2>/dev/null"));
+                if ($bin !== '') { $phpBin = $bin; break; }
+            }
+        }
+        $this->_check('PHP CLI binary', $phpBin !== '', $phpBin !== '' ? $phpBin : 'not found');
+        if ($phpBin === '') {
+            echo "\n  Install PHP CLI first:\n";
+            echo "    Debian/Ubuntu: apt install php-cli\n";
+            echo "    RHEL/Rocky:    dnf install php-cli\n\n";
+            if ($apply) exit(3);
+        }
+
+        // --- icinga-syslog user + group memberships ---
+        $userOk = $this->_userExists('icinga-syslog');
+        $this->_check('User icinga-syslog', $userOk, $userOk ? 'exists' : 'missing - run: icingacli syslog setup user --apply');
+        if ($apply && !$userOk) {
+            echo "\n  ERROR: Create the service user first:\n";
+            echo "    sudo icingacli syslog setup user --apply\n\n";
+            exit(3);
+        }
+
+        // icingaweb2 group membership - required so the daemon can read /etc/icingaweb2/modules/syslog/
+        if ($this->_groupExists('icingaweb2')) {
+            $inIcingaWeb2 = $this->_userInGroup('icinga-syslog', 'icingaweb2');
+            $this->_check('icinga-syslog in icingaweb2 group', $inIcingaWeb2, $inIcingaWeb2 ? 'yes' : 'no');
+            if ($apply && !$inIcingaWeb2) {
+                passthru('usermod -aG icingaweb2 icinga-syslog 2>&1');
+                echo "    Added icinga-syslog to icingaweb2 group\n";
+            } elseif (!$apply && !$inIcingaWeb2) {
+                echo "    Would run: usermod -aG icingaweb2 icinga-syslog\n";
+            }
+        }
+
+        // --- Config file readability pre-check ---
+        $configIni = '/etc/icingaweb2/modules/syslog/config.ini';
+        $configExists = file_exists($configIni);
+        $this->_check('Config file exists', $configExists, $configExists ? $configIni : 'not found - configure module via IcingaWeb2 first');
+        if ($configExists) {
+            $configReadable = $this->_fileReadableByUser($configIni, 'icinga-syslog');
+            $this->_check('Config readable by icinga-syslog', $configReadable,
+                $configReadable ? 'yes' : 'no - check group membership and /etc/icingaweb2/ permissions');
+            if (!$configReadable) {
+                echo "\n  TIP: Verify that:\n";
+                echo "    1. icinga-syslog is in the icingaweb2 group (see above)\n";
+                echo "    2. /etc/icingaweb2/ directories are group-readable (mode 2750/2770)\n";
+                echo "    3. config.ini has group-read permission (chmod g+r {$configIni})\n\n";
+                if ($apply && $start) {
+                    echo "  Aborting - daemon would fail to start with current permissions.\n\n";
+                    exit(3);
+                }
+            }
+        } elseif ($apply && $start) {
+            echo "\n  ERROR: Config file missing - configure the module via IcingaWeb2 web UI first.\n\n";
+            exit(3);
+        }
+
+        // --- Required runtime directories (must exist for ProtectSystem=strict) ---
+        $dirs = [
+            '/var/log/icinga-syslog'   => 'icinga-syslog',
+            '/var/spool/icinga-syslog' => 'icinga-syslog',
+            '/var/lib/icinga-syslog'   => 'icinga-syslog',
+        ];
+        foreach ($dirs as $dir => $owner) {
+            $ok = is_dir($dir);
+            $this->_check("Directory {$dir}", $ok, $ok ? 'exists' : 'missing');
+            if ($apply && !$ok) {
+                @mkdir($dir, 0750, true);
+                $uid = (int)trim((string)shell_exec("id -u {$owner} 2>/dev/null"));
+                $gid = (int)trim((string)shell_exec("id -g {$owner} 2>/dev/null"));
+                @chown($dir, $uid);
+                @chgrp($dir, $gid);
+                @chmod($dir, 0750);
+                echo "    Created: {$dir}\n";
+            } elseif (!$apply && !$ok) {
+                echo "    Would create: {$dir} (owner: {$owner})\n";
+            }
+        }
+
+        // --- Module installed? ---
+        $daemonPhp = '/usr/share/icingaweb2/modules/syslog/daemon/syslog-daemon.php';
+        $modOk = file_exists($daemonPhp);
+        $this->_check('Module installed', $modOk, $modOk ? dirname($daemonPhp) : 'not found at /usr/share/icingaweb2/modules/syslog/');
+        if ($apply && !$modOk) {
+            echo "\n  ERROR: Deploy the module first.\n\n";
+            exit(3);
+        }
+
+        // --- Service file ---
+        $srcSvc    = dirname(__DIR__, 2) . '/daemon/icinga-syslog.service';
+        $destSvc   = '/etc/systemd/system/icinga-syslog.service';
+        $wantsDir  = '/etc/systemd/system/multi-user.target.wants';
+        $wantsLink = "{$wantsDir}/icinga-syslog.service";
+        $svcInstalled = file_exists($destSvc);
+        $wantsOk      = is_link($wantsLink) || file_exists($wantsLink);
+        $this->_check('Service file', $svcInstalled, $svcInstalled ? $destSvc : 'not installed');
+        $this->_check('multi-user.target.wants symlink', $wantsOk, $wantsOk ? $wantsLink : 'missing');
+
+        if ($apply) {
+            if (!$svcInstalled || $this->_svcNeedsPhpPatch($destSvc, $phpBin)) {
+                $content = (string)file_get_contents($srcSvc);
+                if ($phpBin !== '' && $phpBin !== '/usr/bin/php') {
+                    $content = preg_replace(
+                        '#(ExecStart=)/usr/bin/php\b#',
+                        '$1' . $phpBin,
+                        $content
+                    );
+                }
+                file_put_contents($destSvc, $content);
+                echo "    " . ($svcInstalled ? 'Updated' : 'Installed') . ": {$destSvc}\n";
+                if ($phpBin !== '/usr/bin/php' && $phpBin !== '') {
+                    echo "    Patched ExecStart to use: {$phpBin}\n";
+                }
+            }
+            if (!$wantsOk) {
+                @mkdir($wantsDir, 0755, true);
+                symlink($destSvc, $wantsLink);
+                echo "    Linked: {$wantsLink}\n";
+            }
+            shell_exec('systemctl daemon-reload 2>/dev/null');
+        } else {
+            if (!$svcInstalled) {
+                echo "    Would install: {$destSvc}\n";
+                if ($phpBin !== '' && $phpBin !== '/usr/bin/php') {
+                    echo "    Would patch ExecStart to: {$phpBin}\n";
+                }
+            }
+            if (!$wantsOk) {
+                echo "    Would link: {$wantsLink}\n";
+            }
+        }
+
+        // --- sudoers rule for IcingaWeb2 (www-data -> systemctl control without password) ---
+        $sudoersFile = '/etc/sudoers.d/icinga-syslog-web';
+        $sudoersOk   = file_exists($sudoersFile);
+        $this->_check('sudoers rule for www-data', $sudoersOk, $sudoersOk ? $sudoersFile : 'missing - web start/stop will fail');
+        if ($apply && !$sudoersOk) {
+            $rule = "# Allow IcingaWeb2 (www-data) to control the syslog daemon without a password\n"
+                . "www-data ALL=(root) NOPASSWD:"
+                . " /bin/systemctl start icinga-syslog,"
+                . " /bin/systemctl stop icinga-syslog,"
+                . " /bin/systemctl restart icinga-syslog,"
+                . " /bin/systemctl enable icinga-syslog,"
+                . " /bin/systemctl disable icinga-syslog\n";
+            file_put_contents($sudoersFile, $rule);
+            chmod($sudoersFile, 0440);
+            // Validate syntax - remove immediately if invalid
+            exec('visudo -c -f ' . escapeshellarg($sudoersFile) . ' 2>&1', $visOut, $visRc);
+            if ($visRc !== 0) {
+                @unlink($sudoersFile);
+                echo "    ERROR: sudoers syntax check failed - file NOT installed:\n";
+                foreach ($visOut as $l) echo "      {$l}\n";
+            } else {
+                echo "    Installed: {$sudoersFile}\n";
+            }
+        } elseif (!$apply && !$sudoersOk) {
+            echo "    Would install: {$sudoersFile}\n";
+        }
+
+        // --- Start ---
+        $svcActive = $this->_serviceActive('icinga-syslog');
+        $this->_check('Service active', $svcActive, $svcActive ? 'active' : 'inactive');
+
+        if ($apply && $start) {
+            passthru('systemctl restart icinga-syslog 2>&1');
+            sleep(2);
+            $ok = $this->_serviceActive('icinga-syslog');
+            $this->_check('Service started', $ok, $ok ? 'active' : 'FAILED');
+            if (!$ok) {
+                echo "\n  Check logs: journalctl -u icinga-syslog -n 30\n\n";
+                exit(2);
+            }
+        } elseif (!$apply && $start) {
+            echo "    Would run: systemctl restart icinga-syslog\n";
+        }
+
+        echo "\n";
+        $this->_line('-', 60);
+        if ($apply) {
+            echo "  Daemon setup complete.\n";
+            if (!$start) echo "  Start with: sudo systemctl start icinga-syslog\n";
+            echo "  Next: sudo icingacli syslog setup db --apply\n";
+        } else {
+            echo "  Dry-run complete.\n";
+            echo "  Full one-shot setup:\n";
+            echo "    sudo icingacli syslog setup daemon --apply --start\n";
+        }
+        $this->_line('-', 60);
+        echo "\n";
+    }
+
     /**
      * Create dedicated service users icinga-syslog and icinga-syslog-redis.
      *
@@ -147,7 +374,7 @@ class SetupCommand extends Command
      *   --url URL        Notifications URL (default: unix:///run/icinga-notifications/api.sock)
      *   --username USER  Basic auth username (TCP transport only)
      *   --password PASS  Basic auth password (TCP transport only)
-     *   --restart        Restart syslog-daemon after updating config
+     *   --restart        Restart icinga-syslog after updating config
      */
     public function notificationsAction(): void
     {
@@ -160,7 +387,7 @@ class SetupCommand extends Command
         $daemonUser    = 'icinga-syslog';
         $notifGroup    = 'icinga-notifications';
         $configIni     = '/etc/icingaweb2/modules/syslog/config.ini';
-        $daemonService = 'syslog-daemon';
+        $daemonService = 'icinga-syslog';
         $isUnix        = str_starts_with($url, 'unix://');
         $socketPath    = $isUnix ? substr($url, 7) : '';
 
@@ -176,7 +403,7 @@ class SetupCommand extends Command
 
         // --- Step 1: icinga-notifications group ---
         $groupExists = $this->_groupExists($notifGroup);
-        $this->_check("Group {$notifGroup}", $groupExists, $groupExists ? 'exists' : 'not found — is icinga-notifications installed?');
+        $this->_check("Group {$notifGroup}", $groupExists, $groupExists ? 'exists' : 'not found - is icinga-notifications installed?');
         if (!$groupExists) {
             echo "\n  Install icinga-notifications first:\n";
             echo "    https://github.com/Icinga/icinga-notifications\n\n";
@@ -201,11 +428,11 @@ class SetupCommand extends Command
         // --- Step 3: Socket / TCP reachability ---
         if ($isUnix) {
             $socketExists = file_exists($socketPath);
-            $this->_check("Socket {$socketPath}", $socketExists, $socketExists ? 'exists' : 'not found — is icinga-notifications running?');
+            $this->_check("Socket {$socketPath}", $socketExists, $socketExists ? 'exists' : 'not found - is icinga-notifications running?');
             if ($socketExists) {
                 $socketWritable = is_writable($socketPath);
                 $this->_check('Socket writable by daemon user', $socketWritable,
-                    $socketWritable ? 'yes' : 'no — ensure icinga-notifications group can write to socket');
+                    $socketWritable ? 'yes' : 'no - ensure icinga-notifications group can write to socket');
             }
         } else {
             $parts   = parse_url($url);
@@ -268,7 +495,7 @@ class SetupCommand extends Command
         echo "  1. Configuration -> Sources -> Create\n";
         if ($isUnix) {
             echo "     Listener Username : {$daemonUser}\n";
-            echo "     (leave password empty — OS-user auth via socket)\n";
+            echo "     (leave password empty - OS-user auth via socket)\n";
         } else {
             echo "     Transport  : TCP\n";
             echo "     Username   : {$username}\n";
@@ -283,7 +510,7 @@ class SetupCommand extends Command
         echo "     Enable \"Push to Icinga Notifications\"\n";
         echo "\n";
         echo "  Incidents are keyed by tag 'syslog_rule_id' (string, not int).\n";
-        echo "  Event name format: \"Syslog — <rule name>\"\n";
+        echo "  Event name format: \"Syslog - <rule name>\"\n";
         echo "  Severity: ok (closes incident) | warning | critical\n";
         $this->_line('-', 60);
         echo "\n";
@@ -421,7 +648,7 @@ class SetupCommand extends Command
                 copy($exampleSvc, $serviceFile);
                 echo "    Written: {$serviceFile}\n";
             } else {
-                echo "    WARNING: Example service not found at {$exampleSvc} — write manually\n";
+                echo "    WARNING: Example service not found at {$exampleSvc} - write manually\n";
             }
             shell_exec('systemctl daemon-reload 2>/dev/null');
         } elseif (!$apply && !$svcOk) {
@@ -479,7 +706,7 @@ class SetupCommand extends Command
             echo "\n--- Updating config.ini ---\n\n";
             $this->_updateModuleConfig($configIni, $redisPort, $redisPass);
             echo "    Updated: {$configIni}\n";
-            echo "    Restart the daemon to apply: systemctl restart syslog-daemon\n";
+            echo "    Restart the daemon to apply: systemctl restart icinga-syslog\n";
         } elseif (!$apply && $updateDaemon) {
             echo "\n--- config.ini (would update) ---\n";
             echo "    Would set: [spool] type = redis\n";
@@ -808,6 +1035,52 @@ class SetupCommand extends Command
     {
         exec('systemctl is-active ' . escapeshellarg($name) . ' 2>/dev/null', $out, $rc);
         return $rc === 0 && trim(implode('', $out)) === 'active';
+    }
+
+    private function _serviceEnabled(string $name): bool
+    {
+        exec('systemctl is-enabled ' . escapeshellarg($name) . ' 2>/dev/null', $out, $rc);
+        return $rc === 0 && trim(implode('', $out)) === 'enabled';
+    }
+
+    private function _svcNeedsPhpPatch(string $svcFile, string $phpBin): bool
+    {
+        if ($phpBin === '' || $phpBin === '/usr/bin/php') return false;
+        $content = (string)@file_get_contents($svcFile);
+        return strpos($content, 'ExecStart=') !== false
+            && strpos($content, "ExecStart={$phpBin}") === false;
+    }
+
+    /**
+     * Check whether $path is readable by $user without spawning a subprocess.
+     * Walks each path component for execute (traverse) permission, then checks read on the file.
+     */
+    private function _fileReadableByUser(string $path, string $user): bool
+    {
+        $uid  = (int)trim((string)shell_exec("id -u " . escapeshellarg($user) . " 2>/dev/null"));
+        $gids = array_map('intval', explode(' ', trim((string)shell_exec("id -G " . escapeshellarg($user) . " 2>/dev/null"))));
+
+        $parts = explode('/', ltrim($path, '/'));
+        $cur   = '';
+        $total = count($parts);
+        foreach ($parts as $i => $part) {
+            $cur .= '/' . $part;
+            if ($i === $total - 1) break; // last element is the file itself
+            if (!$this->_pathBit($cur, $uid, $gids, 0100, 0010, 0001)) return false;
+        }
+        return $this->_pathBit($path, $uid, $gids, 0400, 0040, 0004);
+    }
+
+    /** Check a single unix permission bit (owner/group/other variant) against a stat result. */
+    private function _pathBit(string $path, int $uid, array $gids, int $ownerBit, int $groupBit, int $otherBit): bool
+    {
+        $stat = @stat($path);
+        if ($stat === false) return false;
+        if ($uid === 0) return true;
+        $mode = $stat['mode'];
+        if ($stat['uid'] === $uid)                    return (bool)($mode & $ownerBit);
+        if (in_array($stat['gid'], $gids, true))      return (bool)($mode & $groupBit);
+        return (bool)($mode & $otherBit);
     }
 
     private function _check(string $label, bool $ok, string $detail = ''): void

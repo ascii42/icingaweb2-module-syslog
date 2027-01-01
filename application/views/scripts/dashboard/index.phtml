@@ -1,0 +1,760 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<?php
+$sevNames  = [0=>'emergency',1=>'alert',2=>'critical',3=>'error',4=>'warning',5=>'notice',6=>'info',7=>'debug'];
+$sevColors = [
+    0 => '#B71C1C', 1 => '#E53935', 2 => '#FF5722', 3 => '#FF9800',
+    4 => '#FFC107', 5 => '#D4E157', 6 => '#43A047', 7 => '#78909C',
+];
+$catInfo     = $this->catInfo;
+$catColor    = $catInfo['color'];
+$catQs       = $this->catQs ?? [];
+$savedFmt    = $this->savedFmt ?? '';
+
+// UTC -> server local time converter for displayed timestamps
+$_utcTz   = new \DateTimeZone('UTC');
+$_localTz = new \DateTimeZone(date_default_timezone_get() ?: 'UTC');
+$fmtTs    = static function(string $raw) use ($_utcTz, $_localTz): string {
+    if ($raw === '') return '';
+    try {
+        $dt = new \DateTime(substr($raw, 0, 19), $_utcTz);
+        $dt->setTimezone($_localTz);
+        return $dt->format('Y-m-d H:i:s');
+    } catch (\Throwable $e) { return substr($raw, 0, 19); }
+};
+$catPath     = $this->category === 'overview' ? 'syslog/dashboard'
+             : (empty($catQs) ? 'syslog/dashboard/' . $this->category : 'syslog/dashboard/custom');
+$subs        = $catInfo['subs'];
+$hasSubs     = !empty($subs);
+$sub         = $this->sub;
+$q           = $this->q ?? '';
+$range       = $this->range ?? '1h';
+$sevFilter   = $this->sevFilter ?? '';
+$fmtParam    = $this->fmtParam ?? '';
+$chartConfig = $this->chartConfig ?? ['hostsLabel'=>'Top Sources','hostsColor'=>'#27ae60','progsLabel'=>'Top Programs','progsColor'=>'#8e44ad','showFlow'=>false];
+$flowData    = $this->flowData ?? [];
+$mapEnabled  = $this->mapModuleEnabled ?? false;
+$isFlowDash  = $this->isFlowDash ?? false;
+$countryData = $this->countryData ?? [];
+
+$sevTierOf = static function(int $sev): string {
+    if ($sev <= 2) return 'critical';
+    if ($sev === 3) return 'error';
+    if ($sev === 4) return 'warning';
+    return 'info';
+};
+
+// Structured key=value message formatter. If $fmtParam is set, applies it as a {field} template.
+// Otherwise uses intelligent type-based formatting. Returns null for plain-text messages.
+$fmtMsg = static function(string $raw, string $hostAddr) use ($fmtParam): ?string {
+    if (strpos($raw, 'type=') === false && strpos($raw, 'logid=') === false) return null;
+    $kv = [];
+    if (preg_match_all('/(\w+)=(?:"([^"]*?)"|(\S+))/', $raw, $m, PREG_SET_ORDER)) {
+        foreach ($m as $p) { $kv[$p[1]] = ($p[2] !== '') ? $p[2] : ($p[3] ?? ''); }
+    }
+    if (empty($kv['type']) && empty($kv['logid'])) return null;
+    $kv['host_address'] = $hostAddr;
+
+    if ($fmtParam !== '') {
+        $result = preg_replace_callback('/\{(\w+)\}/', static function($m) use ($kv) {
+            return $kv[$m[1]] ?? '';
+        }, $fmtParam);
+        return ($result !== '' && $result !== $fmtParam) ? $result : null;
+    }
+
+    $parts   = [];
+    if (!empty($kv['date']) && !empty($kv['time'])) $parts[] = $kv['date'] . ' ' . $kv['time'];
+    $dev = $kv['devname'] ?? '';
+    if ($dev || $hostAddr) {
+        $devStr = $dev ?: $hostAddr;
+        if ($dev && $hostAddr && $hostAddr !== $dev) $devStr .= ' (' . $hostAddr . ')';
+        $parts[] = $devStr;
+    }
+    $type    = $kv['type'] ?? '';
+    $subtype = $kv['subtype'] ?? '';
+    $action  = $kv['action'] ?? '';
+    $service = $kv['service'] ?? ($kv['app'] ?? '');
+    $proto   = $kv['proto'] ?? '';
+    $srcip   = $kv['srcip'] ?? '';
+    $dstip   = $kv['dstip'] ?? '';
+    $country = $kv['dstcountry'] ?? '';
+    $policyid = array_key_exists('policyid', $kv) ? $kv['policyid'] : null;
+    $url     = $kv['url'] ?? '';
+    $file    = $kv['filename'] ?? '';
+    $user    = $kv['srcuser'] ?? ($kv['user'] ?? '');
+    $kvMsg   = $kv['msg'] ?? '';
+    $verb    = ['accept'=>'accepted','deny'=>'denied','block'=>'blocked','drop'=>'dropped',
+                'reset'=>'reset','allow'=>'allowed','close'=>'closed'][$action] ?? $action;
+
+    if ($type === 'traffic') {
+        $svc    = $service ?: ($proto ? 'proto/' . $proto : '');
+        $policy = $policyid !== null ? 'Policy ' . $policyid . ' ' : '';
+        $conn   = '';
+        if ($srcip && $dstip) {
+            $conn = ' from ' . $srcip . ' to ' . $dstip;
+            if ($country) $conn .= ' (' . $country . ')';
+        } elseif ($srcip) { $conn = ' from ' . $srcip; }
+        $parts[] = $policy . $verb . ($svc ? ' ' . $svc : '') . $conn;
+    } elseif ($type === 'utm') {
+        $d = [$subtype ?: 'utm'];
+        if ($verb)  $d[] = $verb;
+        if ($url)   $d[] = 'url=' . $url;
+        if ($file)  $d[] = 'file=' . $file;
+        if ($srcip && $dstip) $d[] = $srcip . ' -> ' . $dstip;
+        if ($kvMsg) $d[] = $kvMsg;
+        $parts[] = implode(' | ', $d);
+    } elseif ($type === 'event') {
+        $d = [$subtype ?: 'event'];
+        if ($verb)  $d[] = $verb;
+        if ($user)  $d[] = 'user=' . $user;
+        if ($kvMsg) $d[] = $kvMsg;
+        $parts[] = implode(' | ', $d);
+    } else {
+        $d = [];
+        if ($subtype) $d[] = $subtype;
+        if ($verb)    $d[] = $verb;
+        if ($srcip)   $d[] = 'src=' . $srcip;
+        if ($dstip)   $d[] = 'dst=' . $dstip;
+        if ($service) $d[] = $service;
+        if ($kvMsg)   $d[] = $kvMsg;
+        if (!$d && $type) $d[] = 'type=' . $type;
+        if ($d) $parts[] = implode(' | ', $d);
+    }
+    return $parts ? implode(' - ', $parts) : null;
+};
+?>
+<div class="controls">
+  <?= $this->tabs ?>
+  <?php if ($hasSubs): ?>
+  <div style="background:rgba(0,0,0,.18);border-top:1px solid rgba(255,255,255,.06);padding:0 16px;display:flex;gap:2px;align-items:stretch;overflow-x:auto">
+    <?php foreach ($subs as $subKey => $subMeta): ?>
+    <?php $isActiveSub = ($sub === $subKey); ?>
+    <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['sub' => $subKey, 'range' => $range, 'q' => $q ?: null, 'fmt' => $fmtParam ?: null]))) ?>"
+       style="display:inline-block;padding:7px 14px;font-size:.84em;text-decoration:none;border-bottom:3px solid;white-space:nowrap;<?= $isActiveSub
+         ? "color:{$catColor};border-color:{$catColor};font-weight:bold"
+         : 'color:#888;border-color:transparent' ?>">
+      <?= $this->escape($this->translate($subMeta['title'])) ?>
+    </a>
+    <?php endforeach ?>
+  </div>
+  <?php endif ?>
+</div>
+
+<div class="content">
+
+<?php if (!$hasSubs && $this->category !== 'overview'): ?>
+<div style="text-align:center;padding:3rem 1rem">
+  <p style="color:#555;font-size:.95em;margin-bottom:1.2rem"><?= $this->translate('No sub-dashboards configured for this category.') ?></p>
+  <a href="<?= $this->href('syslog/config/editcustomcat', ['key' => $this->category]) ?>"
+     style="padding:6px 16px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#ccc;text-decoration:none;font-size:.88em">
+    <?= $this->translate('Configure sub-dashboards') ?>
+  </a>
+</div>
+</div>
+<?php return ?>
+<?php endif ?>
+
+<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:.9rem;flex-wrap:wrap;gap:.6rem">
+  <div style="min-width:0">
+    <h2 style="margin:0;color:<?= $catColor ?>">
+      <?= $this->escape($catInfo['title']) ?>
+      <?php if ($hasSubs && isset($subs[$sub])): ?>
+      <span style="color:#888;font-weight:normal;font-size:.65em">/</span>
+      <span style="color:<?= $catColor ?>;font-size:.7em;font-weight:normal"><?= $this->escape($this->translate($subs[$sub]['title'])) ?></span>
+      <?php endif ?>
+    </h2>
+    <p style="color:#777;font-size:.82em;margin:.2rem 0 0">
+      <?= $this->escape($hasSubs && isset($subs[$sub]) ? $this->translate($subs[$sub]['desc']) : $this->translate($catInfo['desc'])) ?>
+    </p>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;flex-shrink:0">
+    <form method="get" action="<?= $this->href($catPath) ?>" style="display:flex;gap:5px;align-items:center">
+      <?php foreach ($catQs as $qk => $qv): ?><input type="hidden" name="<?= $this->escape($qk) ?>" value="<?= $this->escape($qv) ?>"><?php endforeach ?>
+      <input type="hidden" name="range" value="<?= $this->escape($range) ?>">
+      <?php if ($hasSubs && $sub !== ''): ?><input type="hidden" name="sub" value="<?= $this->escape($sub) ?>"><?php endif ?>
+      <?php if ($sevFilter !== ''): ?><input type="hidden" name="sev" value="<?= $this->escape($sevFilter) ?>"><?php endif ?>
+      <?php if ($fmtParam !== ''): ?><input type="hidden" name="fmt" value="<?= $this->escape($fmtParam) ?>"><?php endif ?>
+      <input type="search" name="q" value="<?= $this->escape($q) ?>"
+             placeholder="<?= $this->translate('Search host, program, message…') ?>"
+             style="width:220px;padding:4px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.3);color:#ddd;font-size:.83em"
+             id="dash-search">
+      <button type="submit" style="padding:4px 10px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#ccc;font-size:.83em;cursor:pointer">
+        <?= $this->translate('Go') ?>
+      </button>
+      <?php if ($q !== ''): ?>
+      <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['range' => $range, 'sub' => $hasSubs ? $sub : null, 'sev' => $sevFilter ?: null, 'fmt' => $fmtParam ?: null]))) ?>"
+         style="color:#888;font-size:.82em;text-decoration:none" title="<?= $this->translate('Clear search') ?>">&#10005;</a>
+      <?php endif ?>
+    </form>
+
+    <div style="display:flex;gap:4px;align-items:center">
+      <span style="color:#666;font-size:.78em;margin-right:2px"><?= $this->translate('Range:') ?></span>
+      <?php foreach (['1h' => '1h', '6h' => '6h', '24h' => '24h', '7d' => '7d'] as $r => $rl): ?>
+      <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['range' => $r, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null, 'sev' => $sevFilter ?: null, 'fmt' => $fmtParam ?: null]))) ?>"
+         style="padding:3px 9px;border-radius:3px;font-size:.8em;border:1px solid;text-decoration:none;<?= $range === $r
+             ? "background:{$catColor};border-color:{$catColor};color:#fff;font-weight:bold"
+             : 'border-color:rgba(255,255,255,.15);color:#999' ?>">
+        <?= $r ?>
+      </a>
+      <?php endforeach ?>
+      <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['range' => $range, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null, 'sev' => $sevFilter ?: null, 'fmt' => $fmtParam ?: null]))) ?>"
+         style="margin-left:4px;font-size:.8em;color:#666;text-decoration:none" title="<?= $this->translate('Refresh') ?>">&#8635;</a>
+      <?php if ($isFlowDash): ?>
+      <span style="border-left:1px solid rgba(255,255,255,.1);margin-left:6px;padding-left:8px;display:inline-flex;align-items:center;gap:4px">
+        <span style="color:#666;font-size:.78em;margin-right:2px"><?= $this->translate('Refresh:') ?></span>
+        <?php foreach ([0 => 'Off', 15 => '15s', 30 => '30s', 60 => '60s'] as $arv => $arl): ?>
+        <a href="#" class="ar-btn" data-secs="<?= $arv ?>"
+           style="padding:3px 7px;border-radius:3px;font-size:.77em;border:1px solid;text-decoration:none;<?= $arv === 0 ? "background:{$catColor};border-color:{$catColor};color:#fff;font-weight:bold" : 'border-color:rgba(255,255,255,.15);color:#999' ?>">
+          <?= $arl ?>
+        </a>
+        <?php endforeach ?>
+        <span id="refresh-cd" style="color:#555;font-size:.75em;min-width:26px;text-align:right"></span>
+      </span>
+      <?php endif ?>
+    </div>
+  </div>
+</div>
+
+<?php if ($q !== ''): ?>
+<div style="background:rgba(255,193,7,.1);border:1px solid rgba(255,193,7,.3);border-radius:4px;padding:5px 10px;margin-bottom:.5rem;font-size:.83em;color:#FFC107">
+  <?= sprintf($this->translate('Search: &ldquo;%s&rdquo; &mdash; %s events'), $this->escape($q), number_format($this->total)) ?>
+</div>
+<?php endif ?>
+<?php if ($sevFilter !== ''): ?>
+<?php $sevTierLabel = ['critical'=>'Critical (sev 0-2)','error'=>'Error (sev 3)','warning'=>'Warning (sev 4)','info'=>'Info/Notice (sev 5-7)']; ?>
+<div style="background:rgba(255,152,0,.1);border:1px solid rgba(255,152,0,.3);border-radius:4px;padding:5px 10px;margin-bottom:.5rem;font-size:.83em;color:#FF9800;display:flex;justify-content:space-between;align-items:center">
+  <span><?= $this->translate('Severity filter:') ?> <strong><?= $this->escape($sevTierLabel[$sevFilter] ?? $sevFilter) ?></strong></span>
+  <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['range' => $range, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null, 'fmt' => $fmtParam ?: null]))) ?>"
+     style="color:#FF9800;text-decoration:none">Clear &#10005;</a>
+</div>
+<?php endif ?>
+
+<!-- Summary strip (4 boxes, severity ones are clickable filters) -->
+<?php
+$sevBoxes = [
+    [null,       $this->translate('Total'),    $this->total,       '#4a90d9', ''],
+    ['critical', $this->translate('Critical'), $this->criticalCnt, '#E53935', $this->translate('Filter to critical events')],
+    ['error',    $this->translate('Errors'),   $this->errorCnt,    '#FF9800', $this->translate('Filter to errors')],
+    ['warning',  $this->translate('Warnings'), $this->warningCnt,  '#FFC107', $this->translate('Filter to warnings')],
+];
+?>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:.6rem;margin-bottom:<?= !empty($this->extraStats) ? '.6rem' : '1.1rem' ?>">
+  <?php foreach ($sevBoxes as [$tier, $lbl, $val, $col, $tip]): ?>
+  <?php
+    $isActive = ($tier !== null && $sevFilter === $tier);
+    $boxUrl   = $tier === null ? null
+      : $this->href($catPath, array_filter(array_merge($catQs, ['range' => $range, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null, 'fmt' => $fmtParam ?: null, 'sev' => $isActive ? null : $tier])));
+  ?>
+  <div style="background:rgba(0,0,0,.2);border-radius:5px;border-top:3px solid <?= $col ?><?= $isActive ? ';outline:2px solid '.$col.';outline-offset:1px' : '' ?>">
+    <?php if ($boxUrl): ?><a href="<?= $boxUrl ?>" style="display:block;padding:.65rem .9rem;text-decoration:none" title="<?= $this->escape($isActive ? $this->translate('Click to clear this filter') : $tip) ?>"><?php else: ?><div style="padding:.65rem .9rem"><?php endif ?>
+      <div style="font-size:1.5em;font-weight:bold;color:<?= $col ?>"><?= number_format((int)$val) ?></div>
+      <div style="color:#888;font-size:.78em;margin-top:.1rem"><?= $lbl ?><?= $isActive ? ' <span style="color:'.$col.'">&#x25CF;</span>' : '' ?></div>
+    <?php echo $boxUrl ? '</a>' : '</div>' ?>
+  </div>
+  <?php endforeach ?>
+</div>
+
+<?php if (!empty($this->extraStats)): ?>
+<?php $es = $this->extraStats; $esCol = $es['color']; ?>
+<div style="display:flex;gap:.7rem;margin-bottom:1.1rem;flex-wrap:wrap">
+  <div style="background:rgba(0,0,0,.22);border-radius:5px;padding:.6rem 1rem;border-left:4px solid <?= $esCol ?>;min-width:140px">
+    <div style="font-size:2em;font-weight:bold;color:<?= $esCol ?>"><?= $this->escape($es['value']) ?></div>
+    <div style="color:#888;font-size:.78em;margin-top:.1rem"><?= $this->escape($this->translate($es['label'])) ?></div>
+  </div>
+  <?php if (!empty($es['top'])): ?>
+  <div style="background:rgba(0,0,0,.14);border-radius:5px;padding:.6rem 1rem;flex:1;min-width:200px">
+    <div style="font-size:.75em;color:#888;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.35rem;display:flex;justify-content:space-between;align-items:center">
+      <span><?= $this->escape($this->translate($es['topLabel'])) ?></span>
+      <?php if ($mapEnabled): ?>
+      <a href="<?= $this->href('map') ?>" target="_blank"
+         style="color:#4a90d9;font-size:.9em;text-decoration:none" title="<?= $this->translate('Open in Map module') ?>">
+        &#9654; <?= $this->translate('Map') ?>
+      </a>
+      <?php endif ?>
+    </div>
+    <?php foreach ($es['top'] as $ti): ?>
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0;font-size:.83em;border-bottom:1px solid rgba(255,255,255,.04)">
+      <span style="color:#ccc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%"><?= $this->escape($ti['label']) ?></span>
+      <span style="color:<?= $esCol ?>;font-weight:bold;white-space:nowrap"><?= number_format((int)$ti['cnt']) ?></span>
+    </div>
+    <?php endforeach ?>
+  </div>
+  <?php endif ?>
+</div>
+<?php endif ?>
+
+<!-- Charts: timeline (2/3) + top sources (1/3) -->
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:.9rem;margin-bottom:1rem">
+  <div>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->translate('Event Timeline') ?>
+      <span style="color:#555;font-weight:normal">(<?= $this->escape($this->rangeLabel) ?>)</span>
+    </h3>
+    <div style="position:relative;height:150px"><canvas id="chart-timeline"></canvas></div>
+  </div>
+  <div>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->escape($this->translate($chartConfig['hostsLabel'])) ?>
+    </h3>
+    <div style="position:relative;height:150px"><canvas id="chart-hosts"></canvas></div>
+  </div>
+</div>
+
+<!-- Charts: severity donut + top programs / traffic flow -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:.9rem;margin-bottom:1.3rem">
+  <div>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em"><?= $this->translate('By Severity') ?></h3>
+    <div style="position:relative;height:160px"><canvas id="chart-sev"></canvas></div>
+  </div>
+  <div>
+    <?php if (!empty($flowData)): ?>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->translate('Top Connections') ?>
+      <span style="color:#555;font-size:.85em;font-weight:normal">(src -> dst)</span>
+    </h3>
+    <div style="position:relative;height:<?= $isFlowDash ? '240px' : '160px' ?>"><canvas id="chart-flow"></canvas></div>
+    <?php else: ?>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->escape($this->translate($chartConfig['progsLabel'])) ?>
+    </h3>
+    <div style="position:relative;height:160px"><canvas id="chart-programs"></canvas></div>
+    <?php endif ?>
+  </div>
+</div>
+
+<?php if ($isFlowDash && !empty($countryData)): ?>
+<!-- Geo distribution chart (flow sub only) -->
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:.9rem;margin-bottom:1rem">
+  <div>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->translate('Destination Countries') ?>
+      <span style="color:#555;font-size:.85em;font-weight:normal"><?= $this->translate('geo distribution') ?></span>
+    </h3>
+    <div style="position:relative;height:200px"><canvas id="chart-countries"></canvas></div>
+  </div>
+  <div>
+    <h3 style="margin:0 0 .3rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+      <?= $this->translate('Country Totals') ?>
+    </h3>
+    <div style="position:relative;height:200px"><canvas id="chart-geo-donut"></canvas></div>
+  </div>
+</div>
+<?php endif ?>
+
+<?php if ($isFlowDash && !empty($flowData)): ?>
+<!-- Connections detail table (flow sub only) -->
+<div style="margin-bottom:1.3rem">
+  <h3 style="margin:0 0 .4rem;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+    <?= $this->translate('Connection Details') ?>
+    <?php if ($mapEnabled): ?>
+    <a href="<?= $this->href('map') ?>" target="_blank"
+       style="font-size:.85em;color:#4a90d9;font-weight:normal;text-transform:none;text-decoration:none;margin-left:8px">
+      &#9654; <?= $this->translate('Open Map') ?>
+    </a>
+    <?php endif ?>
+  </h3>
+  <table class="common-table" style="width:100%;font-size:.82em">
+    <thead><tr>
+      <th style="width:1.5em">#</th>
+      <th><?= $this->translate('Source IP') ?></th>
+      <th><?= $this->translate('Destination IP') ?></th>
+      <th><?= $this->translate('Port') ?></th>
+      <th><?= $this->translate('Country') ?></th>
+      <th><?= $this->translate('Policy') ?></th>
+      <th><?= $this->translate('Firewall') ?></th>
+      <th><?= $this->translate('Action') ?></th>
+      <th style="text-align:right"><?= $this->translate('Hits') ?></th>
+    </tr></thead>
+    <tbody>
+    <?php foreach ($flowData as $fi => $fc): ?>
+    <?php
+      $fcAction = $fc['action'] ?? '';
+      $fcActCol = in_array($fcAction, ['deny','block','drop']) ? '#e74c3c'
+                : (in_array($fcAction, ['accept','allow']) ? '#27ae60' : '#888');
+    ?>
+    <tr>
+      <td style="color:#555;font-size:.82em"><?= $fi + 1 ?></td>
+      <td style="font-family:monospace;font-size:.87em"><?= $this->escape($fc['srcip'] ?? '') ?></td>
+      <td style="font-family:monospace;font-size:.87em"><?= $this->escape($fc['dstip'] ?? '') ?></td>
+      <td style="color:#888;font-family:monospace;font-size:.85em"><?= $this->escape($fc['dstport'] ?? '') ?></td>
+      <td class="flow-country" data-country="<?= $this->escape($fc['country'] ?? '') ?>" style="color:#888;font-size:.85em">
+        <?= $this->escape($fc['country'] ?? '') ?>
+      </td>
+      <td style="color:#888;font-size:.85em"><?= ($fc['policy'] ?? '') !== '' ? 'P' . $this->escape((string)$fc['policy']) : '<span style="color:#444">—</span>' ?></td>
+      <td style="color:#888;font-size:.85em;white-space:nowrap"><?= $this->escape($fc['fw'] ?? '') ?></td>
+      <td><span style="color:<?= $fcActCol ?>;font-size:.82em;font-weight:bold"><?= $this->escape($fcAction) ?></span></td>
+      <td style="text-align:right;color:<?= $catColor ?>;font-weight:bold"><?= number_format((int)($fc['cnt'] ?? 0)) ?></td>
+    </tr>
+    <?php endforeach ?>
+    </tbody>
+  </table>
+  <p style="margin:.3rem 0 0;font-size:.76em;color:#555">
+    <?= $this->translate('Geo data from device logs (FortiGate dstcountry). Based on last 1000 messages in range.') ?>
+  </p>
+</div>
+<?php endif ?>
+
+<!-- Recent events table -->
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem">
+  <h3 style="margin:0;font-size:.88em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em">
+    <?= $this->translate('Recent Events') ?>
+  </h3>
+  <?php if (!empty($this->recent)): ?>
+  <input type="search" id="table-filter" placeholder="<?= $this->translate('Filter table…') ?>"
+         style="width:160px;padding:3px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.2);color:#ccc;font-size:.8em">
+  <?php endif ?>
+</div>
+
+<!-- Inline message format template editor -->
+<?php $hasSavedFmt = ($savedFmt !== ''); ?>
+<details style="margin-bottom:.7rem;border:1px solid rgba(255,255,255,.08);border-radius:4px;padding:.35rem .7rem">
+  <summary style="cursor:pointer;font-size:.8em;color:#666;user-select:none;list-style:none">
+    <span style="color:<?= $fmtParam !== '' ? $catColor : '#555' ?>">&#x2699;</span>
+    <?= $this->translate('Message format template') ?>
+    <?= $fmtParam !== '' ? '<span style="color:'.$catColor.';margin-left:4px">&#x2022; active</span>' : '' ?>
+    <?= $hasSavedFmt ? '<span style="color:#27ae60;margin-left:4px;font-size:.88em">&#x2714; saved default</span>' : '' ?>
+  </summary>
+  <div style="margin-top:.5rem;padding:.4rem 0">
+    <form method="get" action="<?= $this->href($catPath) ?>" id="fmt-form" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+      <?php foreach ($catQs as $qk => $qv): ?><input type="hidden" name="<?= $this->escape($qk) ?>" value="<?= $this->escape($qv) ?>"><?php endforeach ?>
+      <input type="hidden" name="range" value="<?= $this->escape($range) ?>">
+      <?php if ($hasSubs && $sub !== ''): ?><input type="hidden" name="sub" value="<?= $this->escape($sub) ?>"><?php endif ?>
+      <?php if ($sevFilter !== ''): ?><input type="hidden" name="sev" value="<?= $this->escape($sevFilter) ?>"><?php endif ?>
+      <?php if ($q !== ''): ?><input type="hidden" name="q" value="<?= $this->escape($q) ?>"><?php endif ?>
+      <input type="text" name="fmt" id="fmt-input" value="<?= $this->escape($fmtParam) ?>"
+             placeholder="{date} {time} - {devname} - {action} {service} {srcip} -> {dstip} ({dstcountry})"
+             style="flex:1;min-width:280px;padding:4px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.3);color:#ddd;font-size:.82em;font-family:monospace">
+      <button type="submit" style="padding:4px 10px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#ccc;font-size:.82em;cursor:pointer">
+        <?= $this->translate('Apply') ?>
+      </button>
+      <?php if ($fmtParam !== ''): ?>
+      <a href="<?= $this->href($catPath, array_filter(array_merge($catQs, ['range' => $range, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null, 'sev' => $sevFilter ?: null]))) ?>"
+         style="color:#888;font-size:.82em;text-decoration:none"><?= $this->translate('Reset') ?></a>
+      <?php endif ?>
+    </form>
+    <div style="margin-top:.4rem;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <a href="#" id="fmt-save-link"
+         style="font-size:.78em;color:#27ae60;text-decoration:none" title="<?= $this->translate('Save current template as the default for this sub-dashboard') ?>">
+        &#x2714; <?= $this->translate('Save as default') ?>
+      </a>
+      <?php if ($hasSavedFmt): ?>
+      <a href="<?= $this->href('syslog/dashboard/savefmt', array_merge($catQs, ['cat' => $this->escape($this->category), 'sub' => $this->escape($sub), 'fmt' => ''])) ?>"
+         style="font-size:.78em;color:#888;text-decoration:none" title="<?= $this->translate('Remove saved default for this sub-dashboard') ?>">
+        &#x2715; <?= $this->translate('Clear saved') ?>
+      </a>
+      <?php endif ?>
+      <span style="color:#444;font-size:.77em">|</span>
+      <span style="font-size:.77em;color:#555">
+        <?= $this->translate('Fields:') ?>
+        <code style="color:#777">{date} {time} {devname} {host_address} {action} {service} {proto} {srcip} {dstip} {dstcountry} {policyid} {srcintf} {dstintf} {url} {msg}</code>
+      </span>
+    </div>
+  </div>
+</details>
+<script>
+(function(){
+  var saveLink = document.getElementById('fmt-save-link');
+  if (saveLink) {
+    saveLink.addEventListener('click', function(e) {
+      e.preventDefault();
+      var fmt = (document.getElementById('fmt-input') || {}).value || '';
+      window.location = <?= json_encode($this->href('syslog/dashboard/savefmt', array_merge($catQs, ['cat' => $this->category, 'sub' => $sub]))) ?> + '&fmt=' + encodeURIComponent(fmt);
+    });
+  }
+}());
+</script>
+
+<?php if (empty($this->recent)): ?>
+<p class="nothing-to-display" style="color:#666"><?= $this->translate('No events match the current filter.') ?></p>
+<?php else: ?>
+<table class="common-table" style="width:100%;font-size:.82em" id="events-table">
+  <thead><tr>
+    <th style="white-space:nowrap"><?= $this->translate('Time') ?></th>
+    <th><?= $this->translate('Host') ?></th>
+    <th><?= $this->translate('Sev') ?></th>
+    <th><?= $this->translate('Program') ?></th>
+    <th><?= $this->translate('Message') ?></th>
+  </tr></thead>
+  <tbody>
+  <?php foreach ($this->recent as $row): ?>
+  <?php
+    $sev          = (int)($row['severity'] ?? 6);
+    $sevCol       = $sevColors[$sev] ?? '#888';
+    $host         = !empty($row['host_name']) ? $row['host_name'] : ($row['host_address'] ?? '');
+    $ts           = $fmtTs((string)($row['received_at'] ?? ''));
+    $prog         = $row['program'] ?? '';
+    $msg          = $row['message'] ?? '';
+    $hostAddr     = $row['host_address'] ?? '';
+    $formattedMsg = $fmtMsg($msg, $hostAddr);
+    $displayMsg   = $formattedMsg ?? mb_substr($msg, 0, 220);
+    $evtUrl       = !empty($row['id']) ? $this->href('syslog/event/show', ['id' => $row['id']]) : '';
+    $tier         = $sevTierOf($sev);
+    $rowSevUrl    = $this->href($catPath, array_filter(array_merge($catQs, [
+        'range' => $range, 'sub' => $hasSubs ? $sub : null, 'q' => $q ?: null,
+        'fmt'   => $fmtParam ?: null,
+        'sev'   => $sevFilter === $tier ? null : $tier,
+    ])));
+  ?>
+  <tr style="cursor:<?= $evtUrl ? 'pointer' : 'default' ?>"
+      <?= $evtUrl ? "onclick=\"window.location='".addslashes($evtUrl)."'\"" : '' ?>>
+    <td style="color:#777;white-space:nowrap;font-family:monospace;font-size:.88em"><?= $this->escape($ts) ?></td>
+    <td style="white-space:nowrap">
+      <a href="<?= $this->href('syslog/event', ['host_address' => $hostAddr]) ?>"
+         onclick="event.stopPropagation()"><?= $this->escape($host) ?></a>
+    </td>
+    <td>
+      <a href="<?= $rowSevUrl ?>" onclick="event.stopPropagation()" style="text-decoration:none"
+         title="<?= $this->escape(sprintf($this->translate('Filter to %s events'), $tier)) ?>">
+        <span style="color:<?= $sevCol ?>;font-size:.76em;font-weight:bold;white-space:nowrap;border-bottom:1px dotted <?= $sevCol ?>">
+          <?= $this->escape($sevNames[$sev] ?? (string)$sev) ?>
+        </span>
+      </a>
+    </td>
+    <td style="white-space:nowrap;color:#888;font-size:.85em">
+      <?php if ($prog !== ''): ?>
+      <a href="<?= $this->href('syslog/event', ['program' => $prog]) ?>" style="color:#888"
+         onclick="event.stopPropagation()"><?= $this->escape($prog) ?></a>
+      <?php endif ?>
+    </td>
+    <td style="max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+        title="<?= $this->escape($msg) ?>">
+      <?php if ($evtUrl): ?>
+      <a href="<?= $evtUrl ?>" onclick="event.stopPropagation()"
+         style="color:inherit;text-decoration:none<?= $formattedMsg ? ';font-family:monospace;font-size:.9em;color:#b8d4f0' : '' ?>">
+        <?= $this->escape($displayMsg) ?>
+      </a>
+      <?php elseif ($formattedMsg): ?>
+      <span style="font-family:monospace;font-size:.9em;color:#b8d4f0"><?= $this->escape($displayMsg) ?></span>
+      <?php else: ?>
+      <?= $this->escape($displayMsg) ?>
+      <?php endif ?>
+    </td>
+  </tr>
+  <?php endforeach ?>
+  </tbody>
+</table>
+<p style="margin:.4rem 0 0;font-size:.78em;color:#555">
+  <?= sprintf($this->translate('Showing last %d events.'), count($this->recent)) ?>
+  <a href="<?= $this->href('syslog/event') ?>" style="color:#666"><?= $this->translate('All events') ?> &rarr;</a>
+</p>
+<?php endif ?>
+
+<script>
+(function() {
+  var timelineData  = <?= json_encode($this->timeline) ?>;
+  var hostsData     = <?= json_encode($this->topHosts) ?>;
+  var sevData       = <?= json_encode($this->sevDist) ?>;
+  var progsData     = <?= json_encode($this->topPrograms) ?>;
+  var flowData      = <?= json_encode($flowData) ?>;
+  var countryData   = <?= json_encode($countryData) ?>;
+  var sevNames      = <?= json_encode($sevNames) ?>;
+  var sevColors     = <?= json_encode($sevColors) ?>;
+  var catColor      = <?= json_encode($catColor) ?>;
+  var hostsColor    = <?= json_encode($chartConfig['hostsColor']) ?>;
+  var progsColor    = <?= json_encode($chartConfig['progsColor']) ?>;
+
+  // Country name -> ISO 3166-1 alpha-2 code for flag emoji
+  var countryIso = {
+    'Afghanistan':'AF','Albania':'AL','Algeria':'DZ','Argentina':'AR','Australia':'AU',
+    'Austria':'AT','Bangladesh':'BD','Belgium':'BE','Brazil':'BR','Bulgaria':'BG',
+    'Canada':'CA','Chile':'CL','China':'CN','Colombia':'CO','Croatia':'HR',
+    'Czech Republic':'CZ','Denmark':'DK','Egypt':'EG','Finland':'FI','France':'FR',
+    'Germany':'DE','Greece':'GR','Hong Kong':'HK','Hungary':'HU','India':'IN',
+    'Indonesia':'ID','Iran':'IR','Iraq':'IQ','Ireland':'IE','Israel':'IL',
+    'Italy':'IT','Japan':'JP','Jordan':'JO','Kazakhstan':'KZ','Kuwait':'KW',
+    'Lebanon':'LB','Malaysia':'MY','Mexico':'MX','Morocco':'MA','Netherlands':'NL',
+    'New Zealand':'NZ','Nigeria':'NG','Norway':'NO','Pakistan':'PK','Peru':'PE',
+    'Philippines':'PH','Poland':'PL','Portugal':'PT','Qatar':'QA','Romania':'RO',
+    'Russia':'RU','Saudi Arabia':'SA','Serbia':'RS','Singapore':'SG','Slovakia':'SK',
+    'Slovenia':'SI','South Africa':'ZA','South Korea':'KR','Spain':'ES','Sweden':'SE',
+    'Switzerland':'CH','Taiwan':'TW','Thailand':'TH','Tunisia':'TN','Turkey':'TR',
+    'Ukraine':'UA','United Arab Emirates':'AE','United Kingdom':'GB','United States':'US',
+    'Vietnam':'VN','Venezuela':'VE','Libya':'LY','Syria':'SY','Yemen':'YE'
+  };
+  function countryFlag(name) {
+    var iso = countryIso[name];
+    if (!iso || iso.length !== 2) return '';
+    try {
+      return String.fromCodePoint(0x1F1E6 + iso.charCodeAt(0) - 65, 0x1F1E6 + iso.charCodeAt(1) - 65);
+    } catch(e) { return ''; }
+  }
+
+  var gc = 'rgba(255,255,255,.04)';
+  var tc = '#777';
+
+  function hBar(labels, data, color) {
+    return {
+      type: 'bar',
+      data: {
+        labels: labels,
+        datasets: [{ data: data, backgroundColor: color, borderRadius: 2, borderSkipped: false }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { beginAtZero: true, ticks: { color: tc, font: { size: 9 }, precision: 0 }, grid: { color: gc } },
+          y: { ticks: { color: tc, font: { size: 9 } }, grid: { color: gc } }
+        }
+      }
+    };
+  }
+
+  function renderCharts() {
+    if (document.getElementById('chart-timeline') && timelineData.length) {
+      new Chart(document.getElementById('chart-timeline'), {
+        type: 'bar',
+        data: {
+          labels: timelineData.map(function(r){ return r.bucket; }),
+          datasets: [{ data: timelineData.map(function(r){ return r.cnt; }),
+                       backgroundColor: catColor, borderRadius: 2, borderSkipped: false }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: tc, maxRotation: 45, font: { size: 9 } }, grid: { color: gc } },
+            y: { beginAtZero: true, ticks: { color: tc, precision: 0, font: { size: 9 } }, grid: { color: gc } }
+          }
+        }
+      });
+    }
+
+    if (document.getElementById('chart-hosts') && hostsData.length) {
+      new Chart(document.getElementById('chart-hosts'),
+        hBar(hostsData.map(function(r){ return r.host; }),
+             hostsData.map(function(r){ return r.cnt; }), hostsColor));
+    }
+
+    if (document.getElementById('chart-sev') && sevData.length) {
+      new Chart(document.getElementById('chart-sev'), {
+        type: 'doughnut',
+        data: {
+          labels: sevData.map(function(r){ return sevNames[r.severity] || ('sev' + r.severity); }),
+          datasets: [{
+            data:            sevData.map(function(r){ return r.cnt; }),
+            backgroundColor: sevData.map(function(r){ return sevColors[r.severity] || '#888'; })
+          }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: {
+            legend: { position: 'right', labels: { color: '#bbb', boxWidth: 10, font: { size: 10 } } }
+          }
+        }
+      });
+    }
+
+    // Flow chart (traffic sub) or top programs
+    if (document.getElementById('chart-flow') && flowData.length) {
+      new Chart(document.getElementById('chart-flow'),
+        hBar(flowData.map(function(r){ return r.pair; }),
+             flowData.map(function(r){ return r.cnt; }), progsColor));
+    }
+
+    if (document.getElementById('chart-programs') && progsData.length) {
+      new Chart(document.getElementById('chart-programs'),
+        hBar(progsData.map(function(r){ return r.program; }),
+             progsData.map(function(r){ return r.cnt; }), progsColor));
+    }
+
+    // Geo charts (flow sub only)
+    if (document.getElementById('chart-countries') && countryData.length) {
+      var geoLabels = countryData.map(function(r) {
+        var f = countryFlag(r.country);
+        return f ? f + ' ' + r.country : r.country;
+      });
+      new Chart(document.getElementById('chart-countries'),
+        hBar(geoLabels, countryData.map(function(r){ return r.cnt; }), '#3498db'));
+    }
+
+    if (document.getElementById('chart-geo-donut') && countryData.length) {
+      var geoColors = ['#3498db','#2ecc71','#e74c3c','#f39c12','#9b59b6',
+                       '#1abc9c','#e67e22','#34495e','#c0392b','#16a085','#27ae60','#8e44ad'];
+      new Chart(document.getElementById('chart-geo-donut'), {
+        type: 'doughnut',
+        data: {
+          labels: countryData.map(function(r) {
+            var f = countryFlag(r.country); return f ? f + ' ' + r.country : r.country;
+          }),
+          datasets: [{
+            data: countryData.map(function(r){ return r.cnt; }),
+            backgroundColor: geoColors.slice(0, countryData.length)
+          }]
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { position: 'right', labels: { color: '#bbb', boxWidth: 10, font: { size: 10 } } } }
+        }
+      });
+    }
+
+    // Inject flag emoji into connections table country cells
+    document.querySelectorAll('.flow-country[data-country]').forEach(function(el) {
+      var c = el.getAttribute('data-country');
+      var f = countryFlag(c);
+      if (f && c) el.textContent = f + ' ' + c;
+    });
+  }
+
+  if (typeof Chart !== 'undefined') {
+    renderCharts();
+  } else {
+    var s = document.createElement('script');
+    s.src = <?= json_encode((string)$this->href('syslog/event/chartjs')) ?>;
+    s.onload = renderCharts;
+    document.head.appendChild(s);
+  }
+
+  // Auto-refresh button group
+  var arBtns = document.querySelectorAll('.ar-btn');
+  if (arBtns.length) {
+    var arCd = 0, arTimer = null, arEl = document.getElementById('refresh-cd');
+    function arHighlight(secs) {
+      arBtns.forEach(function(b) {
+        var bs = parseInt(b.getAttribute('data-secs')) || 0;
+        if (bs === secs) {
+          b.style.background = catColor; b.style.borderColor = catColor;
+          b.style.color = '#fff'; b.style.fontWeight = 'bold';
+        } else {
+          b.style.background = ''; b.style.borderColor = 'rgba(255,255,255,.15)';
+          b.style.color = '#999'; b.style.fontWeight = '';
+        }
+      });
+    }
+    function arStart(secs) {
+      if (arTimer) clearInterval(arTimer);
+      arCd = secs;
+      arHighlight(secs);
+      if (!secs) { if (arEl) arEl.textContent = ''; return; }
+      if (arEl) arEl.textContent = arCd + 's';
+      arTimer = setInterval(function() {
+        arCd--;
+        if (arEl) arEl.textContent = arCd > 0 ? arCd + 's' : '…';
+        if (arCd <= 0) window.location.reload();
+      }, 1000);
+    }
+    arBtns.forEach(function(b) {
+      b.addEventListener('click', function(e) {
+        e.preventDefault();
+        arStart(parseInt(this.getAttribute('data-secs')) || 0);
+      });
+    });
+    arStart(0);
+  }
+
+  var filterInput = document.getElementById('table-filter');
+  if (filterInput) {
+    filterInput.addEventListener('input', function() {
+      var term = this.value.toLowerCase();
+      document.querySelectorAll('#events-table tbody tr').forEach(function(row) {
+        row.style.display = !term || row.textContent.toLowerCase().indexOf(term) !== -1 ? '' : 'none';
+      });
+    });
+  }
+}());
+</script>
+
+</div>

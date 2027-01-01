@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![PHP](https://img.shields.io/badge/PHP-7.4%2B-blue.svg)](https://www.php.net/)
 [![Monitoring](https://img.shields.io/badge/Monitoring-Icinga%2FNagios-blue.svg)](https://icinga.com/)
-[![Version](https://img.shields.io/badge/version-0.0.2-orange.svg)](module.info)
+[![Version](https://img.shields.io/badge/version-1.0.0-orange.svg)](module.info)
 
 An IcingaWeb2 module for receiving, displaying, and managing syslog messages (RFC 3164 / RFC 5424). Includes a built-in PHP daemon — no dependency on `rsyslog` or `syslog-ng`. Messages are received via UDP/TCP port 514, optionally filtered, stored in MySQL/PostgreSQL, and exposed through a full web UI with acknowledgement workflow, role-based access control, and native Icinga check integration.
 
@@ -127,14 +127,13 @@ $EDITOR /etc/icingaweb2/modules/syslog/config.ini
 
 See [Daemon Configuration](#daemon-configuration) for all options.
 
-### 4. Enable the systemd service
+### 4. Install and enable the systemd service
 
 ```bash
-cp /usr/share/icingaweb2/modules/syslog/daemon/syslog-daemon.service \
-   /etc/systemd/system/syslog-daemon.service
-systemctl daemon-reload
-systemctl enable --now syslog-daemon
+sudo icingacli syslog setup daemon --apply --start
 ```
+
+This installs `icinga-syslog.service`, creates the `multi-user.target.wants` symlink (auto-enable), installs the sudoers rule for web-based start/stop, and starts the daemon.
 
 ### 5. Configure the module in IcingaWeb2
 
@@ -229,10 +228,10 @@ Satellites are remote log receivers that forward syslog messages to the central 
 **2. Install receiver and beacon on the satellite:**
 
 ```bash
-mkdir -p /usr/local/lib/syslog-daemon
-cp syslog-receiver.py syslog-beacon.py /usr/local/lib/syslog-daemon/
-chmod +x /usr/local/lib/syslog-daemon/*.py
-mkdir -p /var/lib/syslog-daemon
+mkdir -p /usr/local/lib/icinga-syslog
+cp syslog-receiver.py syslog-beacon.py /usr/local/lib/icinga-syslog/
+chmod +x /usr/local/lib/icinga-syslog/*.py
+mkdir -p /var/lib/icinga-syslog
 ```
 
 **3. Configure both scripts** — edit and set:
@@ -248,10 +247,10 @@ SATELLITE_ID = "sat-01"   # unique per satellite
 **4. Install systemd units:**
 
 ```bash
-cp syslog-receiver.service syslog-beacon.service syslog-beacon.timer \
+cp icinga-syslog-receiver.service icinga-syslog-beacon.service icinga-syslog-beacon.timer \
    /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now syslog-receiver syslog-beacon.timer
+systemctl enable --now icinga-syslog-receiver icinga-syslog-beacon.timer
 ```
 
 On the satellite, redirect rsyslog/syslog-ng to the receiver:
@@ -407,7 +406,7 @@ The daemon pushes current state for all notif-enabled rules every 5 minutes.
 
    ```bash
    sudo usermod -aG icinga-notifications icinga-syslog
-   sudo systemctl restart syslog-daemon
+   sudo systemctl restart icinga-syslog
    ```
 
 2. Set the Listener URL in `config.ini`:
@@ -503,7 +502,7 @@ Rules are evaluated by the daemon **before** writing to the database, in ascendi
 
 The module registers a health hook that appears in the IcingaWeb2 Health overview alongside icingadb and other modules. It checks:
 
-- **Daemon** — whether `syslog-daemon` is active (via systemd or pgrep)
+- **Daemon** — whether `icinga-syslog` is active (via systemd or pgrep)
 - **Database** — whether the configured database is reachable
 - **Redis** — only checked when spool type is `redis`; reported as WARNING (not CRITICAL) when a file fallback is configured
 - **Satellites** — WARNING if any registered satellite hasn't sent a beacon within 10 minutes
@@ -559,14 +558,14 @@ icingaweb2-module-syslog/
 ├── daemon/
 │   ├── syslog-daemon.php              # syslog receiver daemon
 │   ├── syslog-daemon.conf.example     # example daemon config
-│   ├── syslog-daemon.service          # systemd unit (central server)
+│   ├── icinga-syslog.service          # systemd unit (central server)
 │   ├── icinga-syslog-redis.service    # systemd unit (dedicated Redis)
 │   ├── syslog-redis.conf.example      # Redis spool instance config
-│   ├── syslog-beacon.py               # satellite heartbeat beacon
-│   ├── syslog-beacon.service          # systemd unit for beacon (satellite)
-│   ├── syslog-beacon.timer            # systemd timer (satellite, every 5 min)
-│   ├── syslog-receiver.py             # satellite log receiver
-│   ├── syslog-receiver.service        # systemd unit for receiver (satellite)
+│   ├── syslog-beacon.py                   # satellite heartbeat beacon
+│   ├── icinga-syslog-beacon.service       # systemd unit for beacon (satellite)
+│   ├── icinga-syslog-beacon.timer         # systemd timer (satellite, every 5 min)
+│   ├── syslog-receiver.py                 # satellite log receiver
+│   ├── icinga-syslog-receiver.service     # systemd unit for receiver (satellite)
 │   └── syslog-satellite.conf.example  # satellite config example
 ├── library/Syslog/
 │   ├── Backend/SyslogBackend.php  # data access layer
@@ -606,9 +605,9 @@ icingaweb2-module-syslog/
 
 **Daemon not receiving messages:**
 - Verify UDP 514 is reachable: `nc -zu 10.0.1.100 514`
-- Check the daemon log: `journalctl -u syslog-daemon -f`
+- Check the daemon log: `journalctl -u icinga-syslog -f`
 - Confirm the daemon is bound: `ss -ulnp | grep 514`
-- If running rootless, `CAP_NET_BIND_SERVICE` must be set: `syslog-daemon.service` sets `AmbientCapabilities=CAP_NET_BIND_SERVICE` automatically
+- If running rootless, `CAP_NET_BIND_SERVICE` must be set: `icinga-syslog.service` sets `AmbientCapabilities=CAP_NET_BIND_SERVICE` automatically
 
 **Messages not appearing in the web UI:**
 - Check database section in `config.ini` matches the daemon's `[database]` section
@@ -629,14 +628,14 @@ icingaweb2-module-syslog/
 - Run `icingacli syslog setup db --apply` to apply them
 
 **Satellite showing UNKNOWN / no beacon received:**
-- Verify the beacon timer is active on the satellite: `systemctl status syslog-beacon.timer`
-- Check beacon script output: `journalctl -u syslog-beacon`
+- Verify the beacon timer is active on the satellite: `systemctl status icinga-syslog-beacon.timer`
+- Check beacon script output: `journalctl -u icinga-syslog-beacon`
 - Confirm `INGEST_URL`, `BEACON_URL`, `ICINGA_USER`, `ICINGA_PASS`, and `SATELLITE_ID` are set correctly in the Python scripts
 - The HTTP ingest endpoint requires the `Accept: application/json` header to bypass the IcingaWeb2 session redirect
 
 **Passive check push not submitting results:**
 - Confirm the Icinga2 API credentials are set under **Configuration -> Icinga2 API**
-- The daemon discovers Icinga2 host objects by IP address — check `journalctl -u syslog-daemon` for `passive: no Icinga2 host found` messages
+- The daemon discovers Icinga2 host objects by IP address — check `journalctl -u icinga-syslog` for `passive: no Icinga2 host found` messages
 
 ## Author
 

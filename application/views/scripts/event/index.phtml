@@ -159,15 +159,15 @@ $_limFilterQ = array_merge($this->filters, ['q' => $this->search]);
     <thead>
       <tr>
         <?php if (!$this->inSearch && $this->canDelete): ?><th style="width:1%"><input type="checkbox" id="select-all"></th><?php endif ?>
-        <th><?= $this->translate('ID') ?></th>
-        <th><?= $this->translate('Received') ?></th>
+        <?php if (!$this->inSearch): ?><th><?= $this->translate('ID') ?></th><?php endif ?>
+        <?php if (!$this->inSearch): ?><th><?= $this->translate('Received') ?></th><?php endif ?>
         <th><?= $this->translate('Host') ?></th>
         <th><?= $this->translate('Facility') ?></th>
         <th><?= $this->translate('Severity') ?></th>
         <th><?= $this->translate('Program') ?></th>
         <th><?= $this->translate('Message') ?></th>
-        <th><?= $this->translate('Tags') ?></th>
-        <th><?= $this->translate('Ack') ?></th>
+        <?php if (!$this->inSearch): ?><th><?= $this->translate('Tags') ?></th><?php endif ?>
+        <?php if (!$this->inSearch): ?><th><?= $this->translate('Ack') ?></th><?php endif ?>
         <?php if (!$this->inSearch): ?><th></th><?php endif ?>
       </tr>
     </thead>
@@ -179,14 +179,16 @@ $_limFilterQ = array_merge($this->filters, ['q' => $this->search]);
       <?php if (!$this->inSearch && $this->canDelete): ?>
       <td><input type="checkbox" name="ids[]" value="<?= (int)$msg['id'] ?>"></td>
       <?php endif ?>
-      <td><?= (int)$msg['id'] ?></td>
+      <?php if (!$this->inSearch): ?><td><?= (int)$msg['id'] ?></td><?php endif ?>
+      <?php $isDedup = !empty($msg['event_count']) && (int)$msg['event_count'] > 1 && !empty($msg['last_seen_at']); ?>
+      <?php if (!$this->inSearch): ?>
       <td class="trap-time">
-        <?php $isDedup = !empty($msg['event_count']) && (int)$msg['event_count'] > 1 && !empty($msg['last_seen_at']); ?>
         <?= $this->escape($this->formatTs($isDedup ? $msg['last_seen_at'] : $msg['received_at'])) ?>
         <?php if ($isDedup): ?>
         <br><small style="color:#888;font-size:.82em"><?= $this->translate('first') ?>: <?= $this->escape($this->formatTs($msg['received_at'], 'Y-m-d H:i')) ?></small>
         <?php endif ?>
       </td>
+      <?php endif ?>
       <td class="trap-host">
         <?= $this->escape($msg['host_name'] ?: $msg['host_address']) ?>
         <?php if (!empty($msg['satellite'])): ?>
@@ -218,6 +220,7 @@ $_limFilterQ = array_merge($this->filters, ['q' => $this->search]);
         </a>
       </td>
       <td class="trap-msg"><?= $this->escape(mb_strimwidth($msg['message'] ?? '', 0, 100, '…')) ?></td>
+      <?php if (!$this->inSearch): ?>
       <td class="trap-tags">
         <?php if (!empty($msg['tags'])): ?>
         <?php foreach (array_filter(explode(',', $msg['tags'])) as $_tag): ?>
@@ -244,6 +247,7 @@ $_limFilterQ = array_merge($this->filters, ['q' => $this->search]);
         <span title="<?= $this->escape($msg['acknowledged_by'] . ' @ ' . $msg['acknowledged_at']) ?>">&#10003;</span>
         <?php endif ?>
       </td>
+      <?php endif ?>
       <?php if (!$this->inSearch): ?>
       <td>
         <?php if ($this->canAck): ?>

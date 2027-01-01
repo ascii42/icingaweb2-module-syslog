@@ -740,7 +740,7 @@ class SpoolManager
     public function __construct(string $type, array $cfg)
     {
         $this->type         = $type;
-        $this->dir          = rtrim($cfg['spool']['dir'] ?? '/var/spool/syslog-daemon', '/');
+        $this->dir          = rtrim($cfg['spool']['dir'] ?? '/var/spool/icinga-syslog', '/');
         $this->redisKey     = $cfg['redis']['list_key'] ?? 'syslog:incoming';
         $this->redis        = null;
         $this->fileFallback = ($cfg['spool']['fallback'] ?? 'none') === 'file';
@@ -2761,6 +2761,117 @@ class GenericHttpPoller extends ExternalSourcePoller
     }
 }
 
+class WazuhPoller extends ExternalSourcePoller
+{
+    private ?string $token = null;
+    private int $tokenExpiry = 0;
+
+    public function fetch(): array
+    {
+        $host     = rtrim($this->cfg['host'] ?? 'localhost', '/');
+        $port     = (int)($this->cfg['port'] ?? 55000);
+        $scheme   = $this->cfg['scheme']     ?? 'https';
+        $user     = $this->cfg['username']   ?? 'wazuh-wui';
+        $pass     = $this->cfg['password']   ?? '';
+        $minLevel = (int)($this->cfg['min_level']   ?? 3);
+        $limit    = (int)($this->cfg['fetch_size']  ?? 500);
+        $since    = $this->getCursor();
+        $base     = "{$scheme}://{$host}:{$port}";
+
+        // Restore cached token from persisted state
+        if ($this->token === null && !empty($this->extraState['wazuh_token'])) {
+            $this->token       = $this->extraState['wazuh_token'];
+            $this->tokenExpiry = (int)($this->extraState['wazuh_token_expiry'] ?? 0);
+        }
+
+        // Authenticate if token missing or expired (Wazuh JWT TTL 900s, refresh at 850)
+        if ($this->token === null || time() >= $this->tokenExpiry) {
+            $authResp = $this->httpRequest('POST', "{$base}/security/user/authenticate", '',
+                ['Authorization: Basic ' . base64_encode("{$user}:{$pass}")]);
+            if ($authResp === null) {
+                daemon_log('WARNING', "Poller {$this->name}: Wazuh auth failed (no response)");
+                return [];
+            }
+            $authData = json_decode($authResp, true);
+            $tok = $authData['data']['token'] ?? null;
+            if ($tok === null) {
+                daemon_log('WARNING', "Poller {$this->name}: Wazuh auth: " . substr($authResp, 0, 120));
+                return [];
+            }
+            $this->token       = $tok;
+            $this->tokenExpiry = time() + 850;
+            $this->saveState(['wazuh_token' => $tok, 'wazuh_token_expiry' => $this->tokenExpiry]);
+        }
+
+        $auth  = ['Authorization: Bearer ' . $this->token];
+        $query = 'timestamp>' . $since;
+        if ($minLevel > 0) $query .= ';rule.level>=' . $minLevel;
+
+        $url  = "{$base}/alerts?limit={$limit}&sort=%2Btimestamp&q=" . urlencode($query);
+        $resp = $this->httpRequest('GET', $url, '', $auth);
+        if ($resp === null) {
+            daemon_log('WARNING', "Poller {$this->name}: Wazuh alerts request failed");
+            return [];
+        }
+
+        $data = json_decode($resp, true);
+        if (!empty($data['title'])) { // API error envelope (e.g. 401 token expired)
+            daemon_log('WARNING', "Poller {$this->name}: Wazuh API error: " . substr($resp, 0, 120));
+            $this->token = null;
+            $this->saveState(['wazuh_token' => null, 'wazuh_token_expiry' => 0]);
+            return [];
+        }
+
+        $items = $data['data']['affected_items'] ?? [];
+        if (empty($items)) return [];
+
+        $msgs  = [];
+        $maxTs = $since;
+        foreach ($items as $item) {
+            $msg = $this->normalizeAlert($item);
+            if ($msg === null) continue;
+            $msgs[] = $msg;
+            $ts = (string)($item['timestamp'] ?? '');
+            if ($ts !== '' && strcmp($ts, $maxTs) > 0) $maxTs = $ts;
+        }
+
+        if (!empty($msgs)) $this->saveCursor($maxTs);
+        return $msgs;
+    }
+
+    private function normalizeAlert(array $a): ?array
+    {
+        $ts      = (string)($a['timestamp'] ?? gmdate('Y-m-d\TH:i:s\Z'));
+        $host    = (string)($a['agent']['ip'] ?? $a['agent']['name'] ?? $a['manager']['name'] ?? 'unknown');
+        $program = (string)($a['agent']['name'] ?? '');
+        $message = (string)($a['rule']['description'] ?? '');
+        if ($message === '') $message = (string)($a['full_log'] ?? '');
+        $level   = (int)($a['rule']['level'] ?? 3);
+
+        $severity = match (true) {
+            $level >= 12 => 3,
+            $level >= 8  => 4,
+            $level >= 4  => 5,
+            default      => 6,
+        };
+
+        $result = array_merge($this->normalizeHost($host), [
+            'program'     => $program,
+            'facility'    => 'user',
+            'severity'    => $severity,
+            'message'     => $message,
+            'received_at' => $this->isoToDbTs($ts),
+            'raw'         => json_encode($a, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'tags'        => [
+                'wazuh_rule_id'    => (string)($a['rule']['id'] ?? ''),
+                'wazuh_rule_level' => (string)$level,
+                'wazuh_groups'     => implode(',', (array)($a['rule']['groups'] ?? [])),
+            ],
+        ]);
+        return $this->applyCustomFields($a, $result);
+    }
+}
+
 // -------------------------------------------------------------------------
 // Main
 // -------------------------------------------------------------------------
@@ -2829,11 +2940,11 @@ $corrNextTick = time() + $corrTickInterval;
 $pollers        = [];
 $pollerNextAt   = [];
 $pollerConfigs  = [];
-$pollerStateDir = $ini['spool']['dir'] ?? '/var/spool/syslog-daemon';
+$pollerStateDir = $ini['spool']['dir'] ?? '/var/spool/icinga-syslog';
 foreach ((array)$ini as $_pSec => $_pCfg) {
     $_pCfg = (array)$_pCfg;
     if (!preg_match(
-        '/^(elasticsearch|graylog|splunk|qradar|logrhythm|sentinel|trellix|opsanio|generic)(?:_([a-z0-9_-]+))?$/i',
+        '/^(elasticsearch|graylog|splunk|qradar|logrhythm|sentinel|trellix|opsanio|generic|wazuh)(?:_([a-z0-9_-]+))?$/i',
         (string)$_pSec, $_pm
     )) continue;
     $_pType = strtolower($_pm[1]);
@@ -2850,6 +2961,7 @@ foreach ((array)$ini as $_pSec => $_pCfg) {
         'trellix'       => new TrellixPoller($_pKey, $_pCfg, $pollerStateDir),
         'opsanio'       => new OpsanioPoller($_pKey, $_pCfg, $pollerStateDir),
         'generic'       => new GenericHttpPoller($_pKey, $_pCfg, $pollerStateDir),
+        'wazuh'         => new WazuhPoller($_pKey, $_pCfg, $pollerStateDir),
     };
     $pollerConfigs[$_pKey] = $_pCfg;
     $pollerNextAt[$_pKey]  = time() + (int)($_pCfg['poll_interval'] ?? 30);

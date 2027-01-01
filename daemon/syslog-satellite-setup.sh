@@ -11,10 +11,10 @@ set -euo pipefail
 INSTALL_DIR="/usr/local/lib/syslog-daemon"
 SYSTEMD_DIR="/etc/systemd/system"
 RECEIVER_SCRIPT="syslog-receiver.py"
-RECEIVER_SERVICE="syslog-receiver.service"
+RECEIVER_SERVICE="icinga-syslog-receiver.service"
 BEACON_SCRIPT="syslog-beacon.py"
-BEACON_SERVICE="syslog-beacon.service"
-BEACON_TIMER="syslog-beacon.timer"
+BEACON_SERVICE="icinga-syslog-beacon.service"
+BEACON_TIMER="icinga-syslog-beacon.timer"
 STATE_DIR="/var/lib/syslog-daemon"
 
 # --- helpers ---
@@ -171,10 +171,10 @@ done
 
 # Update ExecStart paths in service units
 sed -i \
-    "s|/usr/local/lib/syslog-daemon/syslog-receiver.py|${INSTALL_DIR}/${RECEIVER_SCRIPT}|g" \
+    "s|/usr/local/lib/icinga-syslog/syslog-receiver.py|${INSTALL_DIR}/${RECEIVER_SCRIPT}|g" \
     "${SYSTEMD_DIR}/${RECEIVER_SERVICE}"
 sed -i \
-    "s|/usr/local/lib/syslog-daemon/syslog-beacon.py|${INSTALL_DIR}/${BEACON_SCRIPT}|g" \
+    "s|/usr/local/lib/icinga-syslog/syslog-beacon.py|${INSTALL_DIR}/${BEACON_SCRIPT}|g" \
     "${SYSTEMD_DIR}/${BEACON_SERVICE}"
 
 ok "Systemd units installed to ${SYSTEMD_DIR}"

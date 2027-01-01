@@ -91,21 +91,23 @@ class SyslogBackend
         if (in_array($type, ['mysql', 'mariadb'])) {
             $adapter = 'Pdo_Mysql';
             $params  = [
-                'host'     => $sec->get('host', 'localhost'),
-                'port'     => (int)$sec->get('port', 3306),
-                'dbname'   => $sec->get('dbname', 'icingaweb2'),
-                'username' => $sec->get('username', ''),
-                'password' => $sec->get('password', ''),
-                'charset'  => 'utf8mb4',
+                'host'           => $sec->get('host', 'localhost'),
+                'port'           => (int)$sec->get('port', 3306),
+                'dbname'         => $sec->get('dbname', 'icingaweb2'),
+                'username'       => $sec->get('username', ''),
+                'password'       => $sec->get('password', ''),
+                'charset'        => 'utf8mb4',
+                'driver_options' => [\PDO::ATTR_PERSISTENT => true],
             ];
         } else {
             $adapter = 'Pdo_Pgsql';
             $params  = [
-                'host'     => $sec->get('host', 'localhost'),
-                'port'     => (int)$sec->get('port', 5432),
-                'dbname'   => $sec->get('dbname', 'icingaweb2'),
-                'username' => $sec->get('username', ''),
-                'password' => $sec->get('password', ''),
+                'host'           => $sec->get('host', 'localhost'),
+                'port'           => (int)$sec->get('port', 5432),
+                'dbname'         => $sec->get('dbname', 'icingaweb2'),
+                'username'       => $sec->get('username', ''),
+                'password'       => $sec->get('password', ''),
+                'driver_options' => [\PDO::ATTR_PERSISTENT => true],
             ];
         }
 

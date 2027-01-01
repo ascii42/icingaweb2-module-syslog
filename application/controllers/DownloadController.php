@@ -10,9 +10,9 @@ class DownloadController extends Controller
         'syslog-satellite-setup.sh',
         'syslog-receiver.py',
         'syslog-beacon.py',
-        'syslog-beacon.service',
-        'syslog-beacon.timer',
-        'syslog-receiver.service',
+        'icinga-syslog-beacon.service',
+        'icinga-syslog-beacon.timer',
+        'icinga-syslog-receiver.service',
     ];
 
     public function init(): void

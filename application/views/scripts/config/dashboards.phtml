@@ -1,0 +1,71 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<h2><?= $this->translate('Dashboard Configuration') ?></h2>
+
+<p style="color:#888;font-size:.9em;margin-bottom:1.2rem">
+  <?= $this->translate('Enable or disable dashboard categories. Disabled categories are hidden from the navigation tabs. The Overview tab is always visible.') ?>
+</p>
+
+<form method="post" action="<?= $this->href('syslog/config/dashboards') ?>" style="max-width:600px">
+
+  <?php foreach ([
+      'firewall' => ['Firewall',  'firewall'],
+      'network'  => ['Network',   'network'],
+      'security' => ['Security',  'security'],
+      'linux'    => ['Linux',     'linux'],
+      'windows'  => ['Windows',   'windows'],
+      'proxmox'  => ['Proxmox',   'proxmox'],
+      'vmware'   => ['VMware',    'vmware'],
+  ] as $key => [$label, $descKey]): ?>
+  <div style="display:flex;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid rgba(255,255,255,.07)">
+    <div style="padding-top:2px">
+      <input type="checkbox" id="dash_<?= $key ?>" name="<?= $key ?>" value="1"
+             <?= !empty($this->enabled[$key]) ? 'checked' : '' ?>>
+    </div>
+    <div>
+      <label for="dash_<?= $key ?>" style="font-weight:bold;cursor:pointer"><?= $this->translate($label) ?></label>
+      <p style="margin:.2rem 0 0;font-size:.85em;color:#888"><?= $this->escape($this->catDescs[$descKey] ?? '') ?></p>
+    </div>
+  </div>
+  <?php endforeach ?>
+
+  <div style="margin-top:1.2rem;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+    <button type="submit"
+            style="padding:5px 16px;border-radius:3px;background:#4a90d9;color:#fff;border:none;cursor:pointer;font-size:.9em">
+      <?= $this->translate('Save') ?>
+    </button>
+    <a href="<?= $this->href('syslog/dashboard/exportconfig') ?>" target="_blank"
+       style="padding:5px 14px;border-radius:3px;background:rgba(255,255,255,.07);color:#ccc;border:1px solid rgba(255,255,255,.18);font-size:.9em;text-decoration:none">
+      <?= $this->translate('Export JSON') ?>
+    </a>
+    <a href="<?= $this->href('syslog/dashboard') ?>" style="margin-left:4px;color:#888;font-size:.9em">
+      &rarr; <?= $this->translate('Go to Dashboards') ?>
+    </a>
+  </div>
+
+</form>
+
+<!-- Import section -->
+<div style="margin-top:2rem;max-width:600px">
+  <h3 style="font-size:.92em;color:#aaa;font-weight:normal;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.6rem">
+    <?= $this->translate('Import Configuration') ?>
+  </h3>
+  <p style="color:#888;font-size:.85em;margin-bottom:.7rem">
+    <?= $this->translate('Paste a previously exported JSON configuration below and click Import to apply it.') ?>
+  </p>
+  <form method="post" action="<?= $this->href('syslog/config/dashboards') ?>">
+    <input type="hidden" name="do_import" value="1">
+    <textarea name="import_json" rows="6"
+              placeholder='{"version":1,"module":"syslog-dashboards","dashboards":{"firewall":{"enabled":true},...}}'
+              style="width:100%;box-sizing:border-box;padding:8px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#ccc;font-size:.82em;font-family:monospace;resize:vertical"></textarea>
+    <div style="margin-top:.6rem">
+      <button type="submit"
+              style="padding:5px 16px;border-radius:3px;background:#27ae60;color:#fff;border:none;cursor:pointer;font-size:.9em">
+        <?= $this->translate('Import') ?>
+      </button>
+    </div>
+  </form>
+</div>
+
+</div>

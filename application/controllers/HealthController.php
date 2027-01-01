@@ -40,18 +40,18 @@ class HealthController extends Controller
 
     private function getDaemonStatus(): array
     {
-        exec('systemctl is-active syslog-daemon 2>/dev/null', $lines, $rc);
+        exec('systemctl is-active icinga-syslog 2>/dev/null', $lines, $rc);
         if ($rc !== 127) {
             $running = ($rc === 0);
             $pid     = null;
             $uptime  = null;
 
             if ($running) {
-                exec('systemctl show syslog-daemon --property=ExecMainPID 2>/dev/null', $pidOut);
+                exec('systemctl show icinga-syslog --property=ExecMainPID 2>/dev/null', $pidOut);
                 $pid = (int) str_replace('ExecMainPID=', '', $pidOut[0] ?? '');
                 if (!$pid) $pid = null;
 
-                exec('systemctl show syslog-daemon --property=ActiveEnterTimestamp 2>/dev/null', $tsOut);
+                exec('systemctl show icinga-syslog --property=ActiveEnterTimestamp 2>/dev/null', $tsOut);
                 $tsStr = str_replace('ActiveEnterTimestamp=', '', $tsOut[0] ?? '');
                 if ($tsStr !== '') {
                     $ts = strtotime($tsStr);
@@ -142,7 +142,7 @@ class HealthController extends Controller
         $regex = '/^(' . implode('|', self::$POLLER_TYPES) . ')(?:_([a-z0-9_-]+))?$/i';
         $result = [];
 
-        $spoolDir = Config::module('syslog')->get('spool', 'dir', '/var/spool/syslog-daemon');
+        $spoolDir = Config::module('syslog')->get('spool', 'dir', '/var/spool/icinga-syslog');
 
         foreach ($cfg as $sectionName => $section) {
             if (!preg_match($regex, (string)$sectionName, $m)) continue;

@@ -88,7 +88,7 @@ class Health extends HealthHook
     {
         try {
             $cfg   = Config::module('syslog');
-            $types = ['elasticsearch','graylog','splunk','qradar','logrhythm','sentinel','trellix','opsanio','generic'];
+            $types = ['elasticsearch','graylog','splunk','qradar','logrhythm','sentinel','trellix','opsanio','generic','wazuh'];
             $regex = '/^(' . implode('|', $types) . ')(?:_([a-z0-9_-]+))?$/i';
             $failed = [];
 
@@ -206,7 +206,7 @@ class Health extends HealthHook
 
     private function isDaemonRunning(?string &$detail): bool
     {
-        exec('systemctl is-active syslog-daemon 2>/dev/null', $lines, $rc);
+        exec('systemctl is-active icinga-syslog 2>/dev/null', $lines, $rc);
         if ($rc !== 127) {
             $detail = trim($lines[0] ?? ($rc === 0 ? 'active' : 'inactive'));
             return $rc === 0;

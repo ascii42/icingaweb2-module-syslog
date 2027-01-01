@@ -13,6 +13,10 @@ $section = $this->menuSection('Syslog', [
     'icon'     => 'list',
     'priority' => 61,
 ]);
+$section->add($this->translate('Dashboards'), [
+    'url'      => 'syslog/dashboard',
+    'priority' => 5,
+]);
 $section->add($this->translate('Events'), [
     'url'      => 'syslog/event',
     'priority' => 10,

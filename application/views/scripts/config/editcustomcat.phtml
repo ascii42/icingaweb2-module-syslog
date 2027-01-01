@@ -1,0 +1,386 @@
+<?php /** @var \Icinga\Web\View $this */ ?>
+<div class="controls"><?= $this->tabs ?></div>
+<div class="content">
+<h2 style="margin-bottom:.2rem"><?= $this->isNew ? $this->translate('New Dashboard') : $this->translate('Edit Dashboard') ?></h2>
+<?php if (!$this->isNew): ?>
+<p style="color:#666;font-size:.82em;margin-bottom:1rem">key: <code><?= $this->escape($this->key) ?></code></p>
+<?php endif ?>
+
+<form method="post" action="<?= $this->href('syslog/config/editcustomcat', $this->isNew ? [] : ['key' => $this->key]) ?>" id="cat-form">
+
+<section style="max-width:720px;background:rgba(0,0,0,.18);border-radius:5px;padding:1rem 1.2rem;margin-bottom:1.2rem">
+  <h3 style="margin:0 0 .8rem;font-size:.85em;color:#aaa;text-transform:uppercase;letter-spacing:.04em"><?= $this->translate('Category') ?></h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:.7rem .9rem;margin-bottom:.7rem">
+    <?php if ($this->isNew): ?>
+    <div>
+      <label style="font-size:.82em;color:#aaa;display:block;margin-bottom:3px"><?= $this->translate('Key (slug)') ?> <span style="color:#e74c3c">*</span></label>
+      <input name="cat_key" id="cat_key" required pattern="[a-z0-9_]+" value="<?= $this->escape($this->key) ?>"
+             placeholder="my_dashboard"
+             style="width:100%;box-sizing:border-box;padding:5px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#ddd;font-size:.85em;font-family:monospace">
+      <p style="margin:.2rem 0 0;font-size:.75em;color:#555"><?= $this->translate('Lowercase letters, digits, underscore only. Cannot be changed later.') ?></p>
+    </div>
+    <?php endif ?>
+    <div>
+      <label style="font-size:.82em;color:#aaa;display:block;margin-bottom:3px"><?= $this->translate('Title') ?> <span style="color:#e74c3c">*</span></label>
+      <input name="cat_title" required value="<?= $this->escape($this->existing['title'] ?? '') ?>"
+             placeholder="My Dashboard"
+             style="width:100%;box-sizing:border-box;padding:5px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#ddd;font-size:.85em">
+    </div>
+    <div>
+      <label style="font-size:.82em;color:#aaa;display:block;margin-bottom:3px"><?= $this->translate('Color') ?></label>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="color" name="cat_color" id="cat_color" value="<?= $this->escape($this->existing['color'] ?? '#4a90d9') ?>"
+               style="width:38px;height:28px;padding:1px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);cursor:pointer">
+        <input type="text" id="cat_color_txt" value="<?= $this->escape($this->existing['color'] ?? '#4a90d9') ?>"
+               style="width:80px;padding:5px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#ddd;font-size:.83em;font-family:monospace">
+      </div>
+    </div>
+  </div>
+  <div>
+    <label style="font-size:.82em;color:#aaa;display:block;margin-bottom:3px"><?= $this->translate('Description') ?></label>
+    <input name="cat_desc" value="<?= $this->escape($this->existing['desc'] ?? '') ?>"
+           placeholder="<?= $this->translate('Short description shown in navigation') ?>"
+           style="width:100%;box-sizing:border-box;padding:5px 8px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.3);color:#ddd;font-size:.85em">
+  </div>
+  <div style="margin-top:.8rem;display:flex;align-items:center;gap:8px">
+    <input type="checkbox" id="cat_enabled" name="cat_enabled" value="1"
+           <?= !empty($this->catEnabled) ? 'checked' : '' ?>>
+    <label for="cat_enabled" style="font-size:.85em;cursor:pointer"><?= $this->translate('Enabled (visible in navigation)') ?></label>
+  </div>
+</section>
+
+<section style="max-width:100%;margin-bottom:1.2rem">
+  <?php
+  $builtinSubsJs = [];
+  foreach ((array)($this->builtinDefs ?? []) as $bk => $bd) {
+      if (empty($bd['subs'])) continue;
+      $builtinSubsJs[$bk] = ['title' => $bd['title'], 'subs' => []];
+      foreach ($bd['subs'] as $sk => $sv) {
+          $builtinSubsJs[$bk]['subs'][$sk] = [
+              'key'   => $sk,
+              'title' => $sv['title'] ?? $sk,
+              'desc'  => $sv['desc']  ?? '',
+              'where' => $sv['where'] ?? '',
+              'extra' => $sv['extra'] ?? '',
+          ];
+      }
+  }
+  ?>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem">
+    <h3 style="margin:0;font-size:.85em;color:#aaa;text-transform:uppercase;letter-spacing:.04em"><?= $this->translate('Sub-Dashboards') ?></h3>
+    <div style="display:flex;gap:6px;align-items:center">
+      <select id="tmpl-select" style="padding:3px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.35);color:#aaa;font-size:.8em">
+        <option value=""><?= $this->translate('— load from built-in —') ?></option>
+        <?php foreach ($builtinSubsJs as $bk => $bd): ?>
+        <option value="<?= $this->escape($bk) ?>"><?= $this->escape($bd['title']) ?></option>
+        <?php endforeach ?>
+      </select>
+      <button type="button" id="load-tmpl" style="padding:4px 10px;border-radius:3px;border:1px solid rgba(255,193,7,.3);background:rgba(255,193,7,.08);color:#FFC107;font-size:.8em;cursor:pointer">
+        <?= $this->translate('Load') ?>
+      </button>
+      <button type="button" id="add-sub" style="padding:4px 12px;border-radius:3px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);color:#ccc;font-size:.82em;cursor:pointer">
+        + <?= $this->translate('Add Sub') ?>
+      </button>
+    </div>
+  </div>
+  <p style="font-size:.8em;color:#555;margin-bottom:.8rem"><?= $this->translate('Each sub-dashboard is a tab within the category with its own SQL filter, message format, and chart configuration.') ?></p>
+
+  <div id="subs-container">
+  <?php
+  $existingSubs = (array)($this->existing['subs'] ?? []);
+  $subIdx = 0;
+  $wherePresets = [
+    'FortiGate traffic' => "program LIKE '%fortigate%' AND message LIKE '%type=traffic%'",
+    'FortiGate UTM'     => "program LIKE '%fortigate%' AND message LIKE '%type=utm%'",
+    'FortiGate events'  => "program LIKE '%fortigate%' AND message LIKE '%type=event%'",
+    'SSH failures'      => "program = 'sshd' AND message LIKE '%Failed password%'",
+    'Suricata/IDS'      => "program IN ('suricata','snort') OR message LIKE '%[1:%'",
+    'Spam/Mail'         => "program IN ('postfix','amavis','spamd') OR message LIKE '%spam%score%'",
+    'Auth events'       => "program IN ('sshd','sudo','pam','login') AND (message LIKE '%Failed%' OR message LIKE '%Accepted%' OR message LIKE '%authentication%')",
+    'Kernel/System'     => "facility <= 1",
+  ];
+  $fmtPresets = [
+    'FG traffic' => '{date} {time} - {devname} - {action} {service} {srcip} -> {dstip} ({dstcountry})',
+    'FG UTM'     => '{date} {time} - {devname} - {subtype} {action} {srcip} -> {dstip} | {url} | {msg}',
+    'FG verbose' => '{date} {time} - {devname} - {type}/{subtype} {action} {proto} {srcip} -> {dstip}:{dstport} ({dstcountry}) P{policyid} {msg}',
+    'Auth'       => '{date} {time} - {devname} - {subtype} {action} user={srcuser} {msg}',
+    'Minimal'    => '{action} {srcip} -> {dstip}',
+  ];
+  foreach ($existingSubs as $sk => $sv):
+    $si = $subIdx;
+  ?>
+  <div class="sub-row" data-idx="<?= $si ?>" style="background:rgba(0,0,0,.18);border-radius:5px;padding:1rem 1.2rem;margin-bottom:.8rem;border:1px solid rgba(255,255,255,.07)">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem">
+      <span style="font-size:.85em;font-weight:bold;color:#ccc">
+        Sub #<?= $si + 1 ?>: <code style="color:#888;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:2px"><?= $this->escape($sk) ?></code>
+        <?php if (!empty($sv['title'])): ?>&nbsp;—&nbsp;<span style="color:#aaa;font-weight:normal"><?= $this->escape($sv['title']) ?></span><?php endif ?>
+      </span>
+      <button type="button" class="remove-sub" style="padding:2px 8px;border-radius:3px;border:1px solid rgba(231,76,60,.3);background:rgba(231,76,60,.1);color:#e74c3c;font-size:.8em;cursor:pointer"><?= $this->translate('Remove') ?></button>
+    </div>
+
+    <div style="display:grid;grid-template-columns:140px 1fr 1fr;gap:.5rem .8rem;margin-bottom:.7rem">
+      <div>
+        <label style="font-size:.78em;color:#888;display:block;margin-bottom:2px"><?= $this->translate('Key') ?> <span style="color:#e74c3c">*</span></label>
+        <input name="subs[<?= $si ?>][key]" value="<?= $this->escape($sk) ?>" required
+               style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.82em;font-family:monospace">
+      </div>
+      <div>
+        <label style="font-size:.78em;color:#888;display:block;margin-bottom:2px"><?= $this->translate('Title') ?></label>
+        <input name="subs[<?= $si ?>][title]" value="<?= $this->escape($sv['title'] ?? '') ?>"
+               style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.82em">
+      </div>
+      <div>
+        <label style="font-size:.78em;color:#888;display:block;margin-bottom:2px"><?= $this->translate('Description') ?></label>
+        <input name="subs[<?= $si ?>][desc]" value="<?= $this->escape($sv['desc'] ?? '') ?>"
+               style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.82em">
+      </div>
+    </div>
+
+    <div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem;margin-bottom:.6rem">
+      <div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.45rem">
+        <?= $this->translate('Event Filter') ?>
+        <span style="color:#555;font-weight:normal;text-transform:none;letter-spacing:0">&nbsp;—&nbsp;<?= $this->translate('SQL WHERE fragment on syslog_message') ?></span>
+      </div>
+      <div style="margin-bottom:.35rem;display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+        <span style="font-size:.74em;color:#555"><?= $this->translate('Presets:') ?></span>
+        <?php foreach ($wherePresets as $wpLabel => $wpVal): ?>
+        <a href="#" class="where-preset" data-val="<?= $this->escape($wpVal) ?>"
+           style="font-size:.74em;padding:1px 7px;border-radius:2px;border:1px solid rgba(255,255,255,.12);color:#888;text-decoration:none;white-space:nowrap"><?= $this->escape($wpLabel) ?></a>
+        <?php endforeach ?>
+      </div>
+      <textarea name="subs[<?= $si ?>][where]" class="sub-where" rows="2"
+                style="width:100%;box-sizing:border-box;padding:4px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ccc;font-size:.8em;font-family:monospace;resize:vertical"><?= $this->escape($sv['where'] ?? '') ?></textarea>
+      <p style="margin:.2rem 0 0;font-size:.74em;color:#444"><?= $this->translate('Columns: host_address, host_name, facility, severity, program, message, received_at') ?></p>
+    </div>
+
+    <div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem;margin-bottom:.6rem">
+      <div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.45rem">
+        <?= $this->translate('Message Format Template') ?>
+        <span style="color:#555;font-weight:normal;text-transform:none;letter-spacing:0">&nbsp;—&nbsp;<?= $this->translate('{field} placeholders replaced with parsed key=value fields') ?></span>
+      </div>
+      <div style="margin-bottom:.35rem;display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+        <span style="font-size:.74em;color:#555"><?= $this->translate('Presets:') ?></span>
+        <?php foreach ($fmtPresets as $fpLabel => $fpVal): ?>
+        <a href="#" class="fmt-preset" data-val="<?= $this->escape($fpVal) ?>"
+           style="font-size:.74em;padding:1px 7px;border-radius:2px;border:1px solid rgba(255,255,255,.12);color:#888;text-decoration:none;white-space:nowrap"><?= $this->escape($fpLabel) ?></a>
+        <?php endforeach ?>
+      </div>
+      <input name="subs[<?= $si ?>][fmt]" class="sub-fmt" value="<?= $this->escape($sv['fmt'] ?? '') ?>"
+             placeholder="{date} {time} - {devname} - {action} {srcip} -> {dstip}"
+             style="width:100%;box-sizing:border-box;padding:4px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.8em;font-family:monospace">
+      <p style="margin:.2rem 0 0;font-size:.74em;color:#444"><?= $this->translate('Fields: {date} {time} {devname} {host_address} {action} {service} {proto} {srcip} {srcport} {dstip} {dstport} {dstcountry} {policyid} {srcintf} {dstintf} {subtype} {type} {url} {filename} {srcuser} {msg}') ?></p>
+    </div>
+
+    <div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem">
+      <div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.6rem"><?= $this->translate('Charts & Widgets') ?></div>
+      <div style="display:grid;grid-template-columns:1fr 46px 1fr 46px 160px;gap:.4rem .6rem;align-items:end;margin-bottom:.6rem">
+        <div>
+          <label style="font-size:.74em;color:#777;display:block;margin-bottom:2px"><?= $this->translate('Top Hosts chart label') ?></label>
+          <input name="subs[<?= $si ?>][hostsLabel]" value="<?= $this->escape($sv['hostsLabel'] ?? 'Top Sources') ?>"
+                 style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.8em">
+        </div>
+        <div>
+          <label style="font-size:.74em;color:#777;display:block;margin-bottom:2px"><?= $this->translate('Color') ?></label>
+          <input type="color" name="subs[<?= $si ?>][hostsColor]" value="<?= $this->escape($sv['hostsColor'] ?? '#27ae60') ?>"
+                 style="width:100%;height:28px;padding:1px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);cursor:pointer">
+        </div>
+        <div>
+          <label style="font-size:.74em;color:#777;display:block;margin-bottom:2px"><?= $this->translate('Top Programs chart label') ?></label>
+          <input name="subs[<?= $si ?>][progsLabel]" value="<?= $this->escape($sv['progsLabel'] ?? 'Top Programs') ?>"
+                 style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.8em">
+        </div>
+        <div>
+          <label style="font-size:.74em;color:#777;display:block;margin-bottom:2px"><?= $this->translate('Color') ?></label>
+          <input type="color" name="subs[<?= $si ?>][progsColor]" value="<?= $this->escape($sv['progsColor'] ?? '#8e44ad') ?>"
+                 style="width:100%;height:28px;padding:1px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);cursor:pointer">
+        </div>
+        <div>
+          <label style="font-size:.74em;color:#777;display:block;margin-bottom:2px"><?= $this->translate('Extra stat') ?></label>
+          <select name="subs[<?= $si ?>][extra]" style="width:100%;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ccc;font-size:.8em">
+            <option value="">— none —</option>
+            <?php foreach (['deny_count','unique_ips','src_ips','top_programs'] as $xo): ?>
+            <option value="<?= $xo ?>"<?= ($sv['extra'] ?? '') === $xo ? ' selected' : '' ?>><?= $xo ?></option>
+            <?php endforeach ?>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;gap:2rem;padding-top:.45rem;border-top:1px solid rgba(255,255,255,.05)">
+        <label style="font-size:.8em;cursor:pointer;display:flex;align-items:flex-start;gap:7px">
+          <input type="checkbox" name="subs[<?= $si ?>][showFlow]" value="1" <?= !empty($sv['showFlow']) ? 'checked' : '' ?> style="margin-top:2px">
+          <span>
+            <strong style="display:block;color:#ccc"><?= $this->translate('Show connections flow chart') ?></strong>
+            <span style="color:#555;font-size:.88em"><?= $this->translate('Replaces Programs chart with src->dst connections bar chart') ?></span>
+          </span>
+        </label>
+        <label style="font-size:.8em;cursor:pointer;display:flex;align-items:flex-start;gap:7px">
+          <input type="checkbox" name="subs[<?= $si ?>][isFlowDash]" value="1" <?= !empty($sv['isFlowDash']) ? 'checked' : '' ?> style="margin-top:2px">
+          <span>
+            <strong style="display:block;color:#ccc"><?= $this->translate('Full traffic flow dashboard') ?></strong>
+            <span style="color:#555;font-size:.88em"><?= $this->translate('Adds auto-refresh controls, geo/country charts, and connection detail table (for firewall traffic logs)') ?></span>
+          </span>
+        </label>
+      </div>
+    </div>
+  </div>
+  <?php $subIdx++; endforeach ?>
+  </div><!-- /subs-container -->
+</section>
+
+<div style="display:flex;gap:10px;align-items:center;margin-top:.5rem">
+  <button type="submit" style="padding:6px 18px;border-radius:3px;background:#4a90d9;color:#fff;border:none;cursor:pointer;font-size:.9em">
+    <?= $this->translate('Save') ?>
+  </button>
+  <a href="<?= $this->href('syslog/config/dashboardeditor') ?>"
+     style="padding:6px 14px;border-radius:3px;border:1px solid rgba(255,255,255,.15);color:#888;font-size:.88em;text-decoration:none">
+    <?= $this->translate('Cancel') ?>
+  </a>
+</div>
+
+</form>
+
+<script>
+(function() {
+  var cp = document.getElementById('cat_color');
+  var ct = document.getElementById('cat_color_txt');
+  if (cp && ct) {
+    cp.addEventListener('input', function() { ct.value = this.value; });
+    ct.addEventListener('input', function() { if (/^#[0-9a-fA-F]{6}$/.test(this.value)) cp.value = this.value; });
+  }
+
+  var titleIn = document.querySelector('[name="cat_title"]');
+  var keyIn   = document.getElementById('cat_key');
+  if (titleIn && keyIn && keyIn.value === '') {
+    titleIn.addEventListener('input', function() {
+      keyIn.value = this.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
+    });
+  }
+
+  var subIdx = <?= $subIdx ?>;
+
+  var WHERE_VALS   = <?= json_encode(array_values($wherePresets), JSON_UNESCAPED_SLASHES) ?>;
+  var WHERE_LABELS = <?= json_encode(array_keys($wherePresets)) ?>;
+  var FMT_VALS     = <?= json_encode(array_values($fmtPresets), JSON_UNESCAPED_SLASHES) ?>;
+  var FMT_LABELS   = <?= json_encode(array_keys($fmtPresets)) ?>;
+  var BUILTIN_SUBS = <?= json_encode($builtinSubsJs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+
+  // Single delegated listener — works for PHP-rendered AND JS-added rows, no per-row binding needed
+  var container = document.getElementById('subs-container');
+  if (container) {
+    container.addEventListener('click', function(e) {
+      var t = e.target;
+      if (t.classList.contains('remove-sub')) {
+        e.preventDefault(); e.stopPropagation();
+        var row = t.closest('.sub-row'); if (row) row.remove();
+        return;
+      }
+      if (t.classList.contains('where-preset')) {
+        e.preventDefault(); e.stopPropagation();
+        var row = t.closest('.sub-row');
+        if (row) { var ta = row.querySelector('.sub-where'); if (ta) ta.value = t.getAttribute('data-val'); }
+        return;
+      }
+      if (t.classList.contains('fmt-preset')) {
+        e.preventDefault(); e.stopPropagation();
+        var row = t.closest('.sub-row');
+        if (row) { var fi = row.querySelector('.sub-fmt'); if (fi) fi.value = t.getAttribute('data-val'); }
+        return;
+      }
+    });
+  }
+
+  function escH(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function presetLinks(labels, vals, cls) {
+    return labels.map(function(l, i) {
+      return '<a href="#" class="'+cls+'" data-val="'+escH(vals[i])+'" style="font-size:.74em;padding:1px 7px;border-radius:2px;border:1px solid rgba(255,255,255,.12);color:#888;text-decoration:none;white-space:nowrap">'+escH(l)+'</a>';
+    }).join('');
+  }
+
+  function subRowHtml(idx, pre) {
+    pre = pre || {};
+    var p = function(f) { return 'subs['+idx+']['+f+']'; };
+    var inp = function(name, ph, extra, val) {
+      return '<input name="'+escH(name)+'" value="'+escH(val||'')+'" '+(ph?'placeholder="'+escH(ph)+'" ':'')+' style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.8em;'+(extra||'')+'">';
+    };
+    var lbl = function(t) { return '<label style="font-size:.74em;color:#777;display:block;margin-bottom:2px">'+escH(t)+'</label>'; };
+    var col = function(name, val) {
+      return '<input type="color" name="'+escH(name)+'" value="'+escH(val)+'" style="width:100%;height:28px;padding:1px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);cursor:pointer">';
+    };
+    var extraOpts = ['deny_count','unique_ips','src_ips','top_programs'];
+    var extraSel = '<select name="'+p('extra')+'" style="width:100%;padding:4px 6px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ccc;font-size:.8em"><option value="">— none —</option>'
+      +extraOpts.map(function(o){ return '<option value="'+o+'"'+(pre.extra===o?' selected':'')+'>'+o+'</option>'; }).join('')
+      +'</select>';
+
+    return '<div class="sub-row" data-idx="'+idx+'" style="background:rgba(0,0,0,.18);border-radius:5px;padding:1rem 1.2rem;margin-bottom:.8rem;border:1px solid rgba(255,255,255,.07)">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.8rem">'
+      +'<span style="font-size:.85em;font-weight:bold;color:#ccc">Sub #'+(idx+1)+(pre.key?' — <code style="color:#888;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:2px">'+escH(pre.key)+'</code>':'')+'</span>'
+      +'<button type="button" class="remove-sub" style="padding:2px 8px;border-radius:3px;border:1px solid rgba(231,76,60,.3);background:rgba(231,76,60,.1);color:#e74c3c;font-size:.8em;cursor:pointer">Remove</button>'
+      +'</div>'
+      +'<div style="display:grid;grid-template-columns:140px 1fr 1fr;gap:.5rem .8rem;margin-bottom:.7rem">'
+      +'<div>'+lbl('Key *')+inp(p('key'),'','font-family:monospace',pre.key)+'</div>'
+      +'<div>'+lbl('Title')+inp(p('title'),'My Sub','',pre.title)+'</div>'
+      +'<div>'+lbl('Description')+inp(p('desc'),'','',pre.desc)+'</div>'
+      +'</div>'
+      +'<div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem;margin-bottom:.6rem">'
+      +'<div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.45rem">Event Filter <span style="color:#555;font-weight:normal;text-transform:none;letter-spacing:0">— SQL WHERE fragment on syslog_message</span></div>'
+      +'<div style="margin-bottom:.35rem;display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span style="font-size:.74em;color:#555">Presets:</span> '
+      +presetLinks(WHERE_LABELS, WHERE_VALS, 'where-preset')
+      +'</div>'
+      +'<textarea name="'+p('where')+'" class="sub-where" rows="2" style="width:100%;box-sizing:border-box;padding:4px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ccc;font-size:.8em;font-family:monospace;resize:vertical">'+escH(pre.where||'')+'</textarea>'
+      +'<p style="margin:.2rem 0 0;font-size:.74em;color:#444">Columns: host_address, host_name, facility, severity, program, message, received_at</p>'
+      +'</div>'
+      +'<div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem;margin-bottom:.6rem">'
+      +'<div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.45rem">Message Format Template <span style="color:#555;font-weight:normal;text-transform:none;letter-spacing:0">— {field} placeholders</span></div>'
+      +'<div style="margin-bottom:.35rem;display:flex;gap:4px;flex-wrap:wrap;align-items:center"><span style="font-size:.74em;color:#555">Presets:</span> '
+      +presetLinks(FMT_LABELS, FMT_VALS, 'fmt-preset')
+      +'</div>'
+      +'<input name="'+p('fmt')+'" class="sub-fmt" value="'+escH(pre.fmt||'')+'" placeholder="{date} {time} - {devname} - {action} {srcip} -&gt; {dstip}" style="width:100%;box-sizing:border-box;padding:4px 7px;border-radius:3px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#ddd;font-size:.8em;font-family:monospace">'
+      +'<p style="margin:.2rem 0 0;font-size:.74em;color:#444">Fields: {date} {time} {devname} {action} {service} {srcip} {dstip} {dstcountry} {dstport} {policyid} {msg} ...</p>'
+      +'</div>'
+      +'<div style="border:1px solid rgba(255,255,255,.07);border-radius:4px;padding:.7rem .9rem">'
+      +'<div style="font-size:.78em;color:#aaa;font-weight:bold;text-transform:uppercase;letter-spacing:.04em;margin-bottom:.6rem">Charts &amp; Widgets</div>'
+      +'<div style="display:grid;grid-template-columns:1fr 46px 1fr 46px 160px;gap:.4rem .6rem;align-items:end;margin-bottom:.6rem">'
+      +'<div>'+lbl('Top Hosts chart label')+inp(p('hostsLabel'),'Top Sources')+'</div>'
+      +'<div>'+lbl('Color')+col(p('hostsColor'),'#27ae60')+'</div>'
+      +'<div>'+lbl('Top Programs chart label')+inp(p('progsLabel'),'Top Programs')+'</div>'
+      +'<div>'+lbl('Color')+col(p('progsColor'),'#8e44ad')+'</div>'
+      +'<div>'+lbl('Extra stat')+extraSel+'</div>'
+      +'</div>'
+      +'<div style="display:flex;gap:2rem;padding-top:.45rem;border-top:1px solid rgba(255,255,255,.05)">'
+      +'<label style="font-size:.8em;cursor:pointer;display:flex;align-items:flex-start;gap:7px"><input type="checkbox" name="'+p('showFlow')+'" value="1" style="margin-top:2px"> <span><strong style="display:block;color:#ccc">Show connections flow chart</strong><span style="color:#555;font-size:.88em">Replaces Programs chart with src-&gt;dst connections bar chart</span></span></label>'
+      +'<label style="font-size:.8em;cursor:pointer;display:flex;align-items:flex-start;gap:7px"><input type="checkbox" name="'+p('isFlowDash')+'" value="1" style="margin-top:2px"> <span><strong style="display:block;color:#ccc">Full traffic flow dashboard</strong><span style="color:#555;font-size:.88em">Adds auto-refresh controls, geo/country charts, and connection detail table</span></span></label>'
+      +'</div>'
+      +'</div>'
+      +'</div>';
+  }
+
+  document.getElementById('add-sub').addEventListener('click', function() {
+    var c = document.getElementById('subs-container');
+    var tmp = document.createElement('div');
+    tmp.innerHTML = subRowHtml(subIdx++);
+    c.appendChild(tmp.firstChild);
+  });
+
+  document.getElementById('load-tmpl').addEventListener('click', function() {
+    var sel = document.getElementById('tmpl-select');
+    var catKey = sel.value;
+    if (!catKey || !BUILTIN_SUBS[catKey]) return;
+    var def = BUILTIN_SUBS[catKey];
+    var subKeys = Object.keys(def.subs);
+    if (!subKeys.length) return;
+    if (!confirm('Replace current sub-dashboards with the ' + def.title + ' template (' + subKeys.length + ' subs)?')) return;
+    var c = document.getElementById('subs-container');
+    c.innerHTML = '';
+    subIdx = 0;
+    subKeys.forEach(function(sk) {
+      var tmp = document.createElement('div');
+      tmp.innerHTML = subRowHtml(subIdx++, def.subs[sk]);
+      c.appendChild(tmp.firstChild);
+    });
+    sel.value = '';
+  });
+}());
+</script>
+</div>
